@@ -31,3 +31,9 @@ oracle/
 # half-finished threads and the state of open questions, none of which belong
 # in a repository that publishes as clean-room.
 RESUME.md
+
+# Session instructions, auto-loaded from disk by the assistant. Untracked for
+# the same reason RESUME.md is: it points at bench paths and an out-of-tree
+# oracle directory, and it is working guidance rather than a published
+# artifact. Tracking and loading are independent — this still loads.
+CLAUDE.md
