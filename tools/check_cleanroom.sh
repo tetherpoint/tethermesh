@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 #
+# SPDX-FileCopyrightText: 2026 The tethermesh Authors
+# SPDX-License-Identifier: Apache-2.0
+#
 # check_cleanroom.sh — fail the build if GPL-derived material enters the tree.
 #
 # WHY THIS IS A CHECK AND NOT A POLICY NOTE
