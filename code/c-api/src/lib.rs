@@ -155,7 +155,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// Checked at init by the C side. A stale header against a rebuilt library is
 /// otherwise silent and produces symptoms attributable to anything at all;
 /// four bytes to make it impossible is a trade worth taking every time.
-pub const TM_ABI_VERSION: u32 = 8;
+pub const TM_ABI_VERSION: u32 = 9;
 
 #[no_mangle]
 pub extern "C" fn tm_abi_version() -> u32 {
@@ -510,6 +510,10 @@ pub const TM_SUPPRESSED_DUPLICATE: u8 = 1;
 pub const TM_SUPPRESSED_HOP_LIMIT: u8 = 2;
 pub const TM_SUPPRESSED_RELAYED_BY_OTHER: u8 = 3;
 pub const TM_SUPPRESSED_DUTY_BUDGET: u8 = 4;
+/// The frame is addressed to the context's `node_num`: it has arrived, and
+/// rebroadcasting it would spend shared airtime on a finished journey. Added in
+/// ABI 9; before it, `tm_rx_observe` returned `relay = 1` for such a frame.
+pub const TM_SUPPRESSED_ADDRESSED_TO_US: u8 = 5;
 
 /// Observe a received frame: parse its header, note it in history, and decide
 /// whether to relay.
@@ -552,6 +556,7 @@ pub unsafe extern "C" fn tm_rx_observe(
 
     let duplicate = ctx.history.observe(h.from, h.id) == Seen::Duplicate;
     let observed = Observed {
+        addressed_to_us: h.to != header::BROADCAST_ADDR && h.to == ctx.node_num,
         hop_limit: h.hop_limit,
         snr_quarter_db: snr_q4,
         duplicate,
@@ -584,6 +589,7 @@ pub unsafe extern "C" fn tm_rx_observe(
         }
         Relay::No(reason) => {
             r.suppressed = match reason {
+                routing::Suppressed::AddressedToUs => TM_SUPPRESSED_ADDRESSED_TO_US,
                 routing::Suppressed::Duplicate => TM_SUPPRESSED_DUPLICATE,
                 routing::Suppressed::HopLimitExhausted => TM_SUPPRESSED_HOP_LIMIT,
                 routing::Suppressed::AlreadyRelayedByAnother => TM_SUPPRESSED_RELAYED_BY_OTHER,

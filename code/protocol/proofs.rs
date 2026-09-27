@@ -48,7 +48,7 @@
 use crate::airtime::{DutyCycle, ModemParams};
 use crate::channel::channel_hash;
 use crate::delivery::{Outbox, RetryPolicy};
-use crate::routing::{should_relay, ContentionWindow, Observed, Relay, Role};
+use crate::routing::{should_relay, ContentionWindow, Observed, Relay, Role, Suppressed};
 use crate::frame;
 use crate::header::{Header, HEADER_LEN};
 use crate::protobuf::Reader;
@@ -251,6 +251,7 @@ fn the_contention_window_is_total_and_stays_within_its_bounds() {
 #[kani::proof]
 fn should_relay_is_total_and_spends_exactly_one_hop() {
     let o = Observed {
+        addressed_to_us: kani::any(),
         hop_limit: kani::any(),
         snr_quarter_db: kani::any(),
         duplicate: kani::any(),
@@ -269,6 +270,35 @@ fn should_relay_is_total_and_spends_exactly_one_hop() {
         assert!(o.hop_limit > 0, "relayed a frame with no hops left");
         assert!(hop_limit == o.hop_limit - 1, "hop limit not spent exactly once");
     }
+}
+
+/// A frame addressed to this node is never relayed, whatever else holds.
+///
+/// Found on hardware 2026-09-27 as a destination rebroadcasting its own direct
+/// messages. The unit tests pin the reason on a handful of inputs; this pins
+/// it over every hop limit, SNR, history state, role and airtime.
+#[kani::proof]
+fn should_relay_never_relays_a_frame_addressed_to_us() {
+    let o = Observed {
+        addressed_to_us: true,
+        hop_limit: kani::any(),
+        snr_quarter_db: kani::any(),
+        duplicate: kani::any(),
+        heard_relayed: kani::any(),
+        airtime_us: kani::any(),
+    };
+    let role = match kani::any::<u8>() % 3 {
+        0 => Role::Client,
+        1 => Role::Router,
+        _ => Role::Repeater,
+    };
+    let Some(mut duty) = DutyCycle::new(1000, 60_000, 0) else { return };
+    let cw = ContentionWindow::MESHTASTIC_SHAPE;
+
+    assert!(
+        should_relay(&o, role, &cw, &mut duty, kani::any()) == Relay::No(Suppressed::AddressedToUs),
+        "relayed, or misreported, a frame addressed to us"
+    );
 }
 
 /// Retransmission can never exceed the configured ceiling.

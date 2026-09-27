@@ -2480,6 +2480,7 @@ fn a_degenerate_contention_window_defers_rather_than_dividing_by_zero() {
 
 fn observed() -> Observed {
     Observed {
+        addressed_to_us: false,
         hop_limit: 3,
         snr_quarter_db: 0,
         duplicate: false,
@@ -2505,6 +2506,36 @@ fn relaying_decrements_the_hop_limit_by_exactly_one() {
             assert!(window_slots > 0);
         }
         Relay::No(r) => panic!("expected a relay, got {r:?}"),
+    }
+}
+
+/// The destination of a frame does not relay it; a broadcast still relays.
+///
+/// Found on hardware 2026-09-27: a destination rebroadcast every direct message
+/// it received, because nothing told the relay decision where the frame was
+/// going. Refused whatever else holds, so a relay that would otherwise be
+/// suppressed for another reason still reports the most accurate one.
+#[test]
+fn the_destination_of_a_frame_does_not_relay_it() {
+    let cw = ContentionWindow::MESHTASTIC_SHAPE;
+    for role in [Role::Client, Role::Router, Role::Repeater] {
+        let mut duty = DutyCycle::new(1000, 60_000, 0).expect("duty");
+        let o = Observed { addressed_to_us: true, ..observed() };
+        assert_eq!(
+            should_relay(&o, role, &cw, &mut duty, 0),
+            Relay::No(Suppressed::AddressedToUs),
+            "{role:?} relayed a frame addressed to itself"
+        );
+        let o = Observed { addressed_to_us: true, duplicate: true, hop_limit: 0, ..observed() };
+        assert_eq!(
+            should_relay(&o, role, &cw, &mut duty, 0),
+            Relay::No(Suppressed::AddressedToUs),
+            "addressed-to-us must outrank every other reason"
+        );
+        assert!(
+            matches!(should_relay(&observed(), role, &cw, &mut duty, 0), Relay::After { .. }),
+            "{role:?} must still relay a frame addressed elsewhere"
+        );
     }
 }
 

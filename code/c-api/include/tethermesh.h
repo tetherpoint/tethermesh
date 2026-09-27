@@ -86,7 +86,7 @@ typedef struct tm_outbox_t tm_outbox_t;
  otherwise silent and produces symptoms attributable to anything at all;
  four bytes to make it impossible is a trade worth taking every time.
  */
-#define TM_ABI_VERSION 8
+#define TM_ABI_VERSION 9
 
 /*
  Status codes, defined once so the ABI and its tests cannot disagree.
@@ -171,6 +171,13 @@ typedef struct tm_outbox_t tm_outbox_t;
 #define TM_SUPPRESSED_RELAYED_BY_OTHER 3
 
 #define TM_SUPPRESSED_DUTY_BUDGET 4
+
+/*
+ The frame is addressed to the context's `node_num`: it has arrived, and
+ rebroadcasting it would spend shared airtime on a finished journey. Added in
+ ABI 9; before it, `tm_rx_observe` returned `relay = 1` for such a frame.
+ */
+#define TM_SUPPRESSED_ADDRESSED_TO_US 5
 
 /*
  An expanded channel key. Always 16 bytes, always ready to use.

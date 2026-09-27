@@ -917,3 +917,44 @@ fn tm_extension_encode_separates_a_bad_pointer_from_a_bad_portnum() {
     assert_eq!(rc, TM_E_ARG);
     assert_ne!(TM_E_ARG, TM_E_RESERVED_PORTNUM);
 }
+
+/// Observe a header-only frame on a fresh context for `node_num`.
+fn observe(node_num: u32, to: u32, id: u32) -> TmRx {
+    let mut ctx = core::mem::MaybeUninit::<TmCtx>::uninit();
+    assert_eq!(unsafe { tm_ctx_init(ctx.as_mut_ptr(), TM_ABI_VERSION, node_num) }, TM_OK);
+    let frame = Header {
+        to, from: 0x09d4_b420, id, hop_limit: 3, hop_start: 3, want_ack: true,
+        ..Header::default()
+    }.encode();
+    let mut rx = core::mem::MaybeUninit::<TmRx>::uninit();
+    let rc = unsafe {
+        tm_rx_observe(ctx.as_mut_ptr(), frame.as_ptr(), frame.len(), 0, 100_000, 0, 0, rx.as_mut_ptr())
+    };
+    assert_eq!(rc, TM_OK);
+    unsafe { rx.assume_init() }
+}
+
+/// A frame addressed to the context's node is not relayed, and says why.
+///
+/// Found on hardware 2026-09-27: a destination rebroadcast every direct message
+/// it received. `tm_rx_observe` held both `node_num` and the parsed `to` and
+/// never compared them, so every C consumer inherited the defect.
+#[test]
+fn tm_rx_observe_does_not_relay_a_frame_addressed_to_us() {
+    let us = 0x6982_5a24;
+    let rx = observe(us, us, 1);
+    assert_eq!(rx.relay, 0, "the destination relayed its own direct message");
+    assert_eq!(rx.suppressed, TM_SUPPRESSED_ADDRESSED_TO_US);
+
+    let rx = observe(us, 0x1234_5678, 2);
+    assert_eq!(rx.relay, 1, "a direct message for someone else must still relay");
+    assert_eq!(rx.suppressed, TM_SUPPRESSED_NONE);
+
+    let rx = observe(us, header::BROADCAST_ADDR, 3);
+    assert_eq!(rx.relay, 1, "a broadcast must still relay");
+
+    // A context whose node_num is the broadcast address must not read every
+    // broadcast as addressed to itself.
+    let rx = observe(header::BROADCAST_ADDR, header::BROADCAST_ADDR, 4);
+    assert_eq!(rx.relay, 1, "a broadcast is never addressed to us");
+}

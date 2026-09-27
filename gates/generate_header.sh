@@ -37,7 +37,7 @@ if [ -z "$CBINDGEN" ]; then
 fi
 
 out=code/c-api/include/tethermesh.h
-"$CBINDGEN" --config code/c-api/cbindgen.toml --crate tmffi ffi > "$out.new"
+"$CBINDGEN" --config code/c-api/cbindgen.toml --crate tmffi code/c-api > "$out.new"
 
 # Verified rather than trusted: cbindgen 0.29.4 ignored the in-source
 # `cbindgen:opaque` annotation on these repr(C) structs and emitted their

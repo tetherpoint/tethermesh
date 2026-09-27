@@ -180,6 +180,21 @@ impl ContentionWindow {
 /// Why a frame will not be relayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Suppressed {
+    /// The frame is addressed to this node, so its journey is over.
+    ///
+    /// **Checked first, and distinct from the others on purpose.** Like
+    /// [`Suppressed::DutyBudgetExhausted`] it is not a property of the frame
+    /// alone: the same frame is relayable on every node except its
+    /// destination. Unlike that one it does not change with time, and it holds
+    /// whatever the hop limit, history or budget say, so it is the most
+    /// accurate reason whenever it applies.
+    ///
+    /// A stock destination was observed on 2026-09-27 putting none of the
+    /// frames addressed to it back on the air. Before this variant existed
+    /// [`Observed`] carried no destination, so this function could not refuse
+    /// such a frame, and a caller that forgot to was measured rebroadcasting
+    /// every direct message it received.
+    AddressedToUs,
     /// `hop_limit` reached zero. The frame has travelled as far as its
     /// originator allowed.
     HopLimitExhausted,
@@ -189,9 +204,10 @@ pub enum Suppressed {
     AlreadyRelayedByAnother,
     /// Relaying would exceed the duty-cycle budget.
     ///
-    /// **Distinct from the others on purpose.** The rest are properties of the
-    /// frame and would suppress it on any node; this one is a property of
-    /// *this* node's recent transmissions, and the same frame arriving a
+    /// **Distinct from the others on purpose.** The rest, apart from
+    /// [`Suppressed::AddressedToUs`], are properties of the frame and would
+    /// suppress it on any node; this one is a property of *this* node's recent
+    /// transmissions, and the same frame arriving a
     /// minute later may well be relayed. Conflating them would make a busy
     /// node look like a loop-suppressing one.
     DutyBudgetExhausted,
@@ -238,6 +254,12 @@ pub enum Relay {
 /// What the caller already knows about a received frame.
 #[derive(Debug, Clone, Copy)]
 pub struct Observed {
+    /// Whether the frame's `to` is this node.
+    ///
+    /// Required rather than defaulted, so that every caller has to state the
+    /// destination: leaving it out is how a destination came to relay its own
+    /// direct messages. A broadcast is never addressed to us in this sense.
+    pub addressed_to_us: bool,
     /// `hop_limit` as received, before decrement.
     pub hop_limit: u8,
     /// Receive SNR in quarter-dB, as the radio reported it.
@@ -259,7 +281,8 @@ pub struct Observed {
 /// backwards.
 ///
 /// Checks run cheapest-first and in the order that yields the most accurate
-/// reason: a duplicate is a duplicate whether or not the budget is full.
+/// reason: a frame addressed to us is refused as such before anything else,
+/// and a duplicate is a duplicate whether or not the budget is full.
 #[must_use]
 pub fn should_relay(
     observed: &Observed,
@@ -268,6 +291,9 @@ pub fn should_relay(
     duty: &mut DutyCycle,
     now_us: u64,
 ) -> Relay {
+    if observed.addressed_to_us {
+        return Relay::No(Suppressed::AddressedToUs);
+    }
     if observed.duplicate {
         return Relay::No(Suppressed::Duplicate);
     }
