@@ -157,6 +157,17 @@ ed25519-dalek = "2"
 # Already in the test graph through ed25519-dalek; named so the SHA-512 here can
 # be compared with it across many lengths, not only the FIPS examples.
 sha2 = "0.10"
+# A crypto provider built only on third-party crates (tests/host_unit/provider.rs),
+# plugged in behind the same backend::Crypto trait as the hand-written one. It
+# is the evidence that a provider over third-party libraries is a thin adapter,
+# and that both providers give byte-identical frames, tags and signatures.
+# These crates were used because the tests already had them; it is not a
+# choice of provider, which is still open. Dev-only: nothing shipped links any
+# of these.
+aes = "0.8"
+ccm = "0.5"
+ctr = "0.9"
+curve25519-dalek = "4"
 
 [lib]
 name = "tethermesh"

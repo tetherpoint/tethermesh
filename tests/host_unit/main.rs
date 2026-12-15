@@ -40,6 +40,7 @@ use tethermesh::routing::{
 use tethermesh::sha256::{sha256, Sha256};
 use tethermesh::x25519::{public_key, x25519};
 
+mod provider;
 mod xeddsa;
 
 
@@ -2318,8 +2319,8 @@ fn overriding_one_primitive_leaves_the_others_alone() {
     let iv = [0x22u8; 16];
     let (mut via_acc, mut via_sw) = ([0u8; 40], [0u8; 40]);
 
-    acc.aes_ctr(&key, &iv, &mut via_acc).expect("ctr via partial backend");
-    sw.aes_ctr(&key, &iv, &mut via_sw).expect("ctr via software");
+    acc.aes128_ctr_apply_keystream(&key, &iv, &mut via_acc).expect("ctr via partial backend");
+    sw.aes128_ctr_apply_keystream(&key, &iv, &mut via_sw).expect("ctr via software");
 
     assert_eq!(via_acc, via_sw, "inherited default diverged from software");
     assert_ne!(via_acc, [0u8; 40], "keystream was all zeros — nothing happened");
@@ -2343,18 +2344,73 @@ fn a_bad_tag_is_never_reported_as_a_hardware_fault() {
     let nonce = [0x55u8; 13];
     let sw = Software;
 
-    let mut buf = [0u8; 16 + CCM_TAG_LEN];
-    for (i, b) in buf.iter_mut().take(16).enumerate() {
+    let mut buf = [0u8; 16];
+    for (i, b) in buf.iter_mut().enumerate() {
         *b = i as u8;
     }
-    let n = sw.ccm_seal(&key, &nonce, &mut buf, 16, CCM_TAG_LEN).expect("seal");
+    let mut tag = [0u8; CCM_TAG_LEN];
+    sw.aes256_ccm_encrypt_in_place_detached(&key, &nonce, &[], &mut buf, &mut tag).expect("seal");
 
     // Flip a bit in the tag.
-    buf[n - 1] ^= 0x01;
+    tag[CCM_TAG_LEN - 1] ^= 0x01;
 
-    let err = sw.ccm_open(&key, &nonce, &mut buf[..n], CCM_TAG_LEN).unwrap_err();
+    let err = sw.aes256_ccm_decrypt_in_place_detached(&key, &nonce, &[], &mut buf, &tag).unwrap_err();
     assert_eq!(err, BackendError::Ccm(CcmError::Unauthentic), "forgery misreported");
     assert_ne!(err, BackendError::Hardware, "a forgery was reported as retryable");
+}
+
+#[test]
+fn a_ccm_tag_length_ccm_does_not_define_is_refused() {
+    // RFC 3610 allows 4, 6, ... 16 bytes. A zero-length tag would accept any
+    // forgery, and the attached functions used to take one.
+    let key = [0x21u8; 32];
+    let nonce = [0x43u8; 13];
+    for len in [0usize, 1, 2, 3, 5, 7, 15, 17, 18, 32] {
+        let mut msg = [0u8; 20];
+        let mut tag = vec![0u8; len];
+        assert_eq!(
+            tethermesh::crypto::ccm_encrypt_in_place_detached(&key, &nonce, &[], &mut msg, &mut tag),
+            Err(CcmError::BadTagLen),
+            "seal accepted a {len}-byte tag"
+        );
+        assert_eq!(
+            tethermesh::crypto::ccm_decrypt_in_place_detached(&key, &nonce, &[], &mut msg, &tag),
+            Err(CcmError::BadTagLen),
+            "open accepted a {len}-byte tag"
+        );
+        let mut buf = [0u8; 64];
+        assert_eq!(
+            tethermesh::crypto::ccm_decrypt_in_place(&key, &nonce, &mut buf[..20 + len], len),
+            Err(CcmError::BadTagLen),
+            "the attached open accepted a {len}-byte tag"
+        );
+    }
+    for len in [4usize, 6, 8, 10, 12, 14, 16] {
+        let mut msg = *b"twenty bytes exactly";
+        let mut tag = vec![0u8; len];
+        tethermesh::crypto::ccm_encrypt_in_place_detached(&key, &nonce, b"aad", &mut msg, &mut tag).expect("defined length");
+        tethermesh::crypto::ccm_decrypt_in_place_detached(&key, &nonce, b"aad", &mut msg, &tag).expect("round trip");
+        assert_eq!(&msg, b"twenty bytes exactly", "{len}-byte tag");
+    }
+}
+
+#[test]
+fn a_forged_ccm_message_leaves_the_ciphertext_in_place() {
+    // CCM authenticates the plaintext, so it must decrypt before it can check.
+    // On a bad tag the keystream is re-applied, so the caller is never left
+    // holding unauthenticated plaintext.
+    let key = [0x65u8; 32];
+    let nonce = [0x87u8; 13];
+    let mut msg = *b"never show this plaintext";
+    let mut tag = [0u8; CCM_TAG_LEN];
+    tethermesh::crypto::ccm_encrypt_in_place_detached(&key, &nonce, &[], &mut msg, &mut tag).expect("seal");
+    let ciphertext = msg;
+    tag[3] ^= 0x10;
+    assert_eq!(
+        tethermesh::crypto::ccm_decrypt_in_place_detached(&key, &nonce, &[], &mut msg, &tag),
+        Err(CcmError::Unauthentic)
+    );
+    assert_eq!(msg, ciphertext, "unauthenticated plaintext was left in the buffer");
 }
 
 // ===========================================================================

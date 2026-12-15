@@ -30,12 +30,21 @@
 //! `want_response` clear. The two flag bits, and `bitfield` contributing zero
 //! when absent, follow the documentation and have not yet been seen on the wire.
 
+use crate::backend::{Crypto, Error, SecretKey};
+use crate::frame::MAX_PAYLOAD;
 use crate::message::Data;
-use crate::sha512::Sha512;
-use crate::xeddsa::{self, KEY_LEN, RANDOM_LEN, SIGNATURE_LEN};
+use crate::xeddsa::{KEY_LEN, RANDOM_LEN, SIGNATURE_LEN};
 
 /// The first signed byte.
 pub const SIGNED_VERSION: u8 = 1;
+
+/// Signed bytes before the payload: the version byte, eight little-endian
+/// `u32` fields and the flags byte.
+pub const SIGNED_PREFIX_LEN: usize = 1 + 8 * 4 + 1;
+
+/// The most signed bytes a packet can have: the prefix and the largest
+/// payload the wire carries.
+pub const SIGNED_MAX: usize = SIGNED_PREFIX_LEN + MAX_PAYLOAD;
 
 /// Which packet a signature belongs to. These come from the packet header, not
 /// from [`Data`], so they are passed alongside it.
@@ -63,19 +72,46 @@ pub enum Verdict {
     Malformed,
 }
 
-fn absorb(h: &mut Sha512, env: &Envelope, data: &Data<'_>) {
+/// Append `bytes` at `*at`, or report that they do not fit.
+fn put(out: &mut [u8], at: &mut usize, bytes: &[u8]) -> bool {
+    let Some(end) = at.checked_add(bytes.len()) else {
+        return false;
+    };
+    let Some(dst) = out.get_mut(*at..end) else {
+        return false;
+    };
+    for (d, s) in dst.iter_mut().zip(bytes.iter()) {
+        *d = *s;
+    }
+    *at = end;
+    true
+}
+
+/// The bytes a packet signature covers, assembled into `out`.
+///
+/// Contiguous, because the provider's verify and sign take one message.
+/// `None` for a payload longer than the wire carries, which no Meshtastic
+/// packet has.
+#[must_use]
+pub fn signed_bytes<'b>(env: &Envelope, data: &Data<'_>, out: &'b mut [u8; SIGNED_MAX]) -> Option<&'b [u8]> {
     let flags = u8::from(data.want_response) | (u8::from(data.bitfield.is_some()) << 1);
-    h.update(&[SIGNED_VERSION]);
-    h.update(&env.from.to_le_bytes());
-    h.update(&env.id.to_le_bytes());
-    h.update(&env.to.to_le_bytes());
-    h.update(&data.portnum.to_le_bytes());
-    h.update(&data.request_id.to_le_bytes());
-    h.update(&data.reply_id.to_le_bytes());
-    h.update(&data.emoji.to_le_bytes());
-    h.update(&data.bitfield.unwrap_or(0).to_le_bytes());
-    h.update(&[flags]);
-    h.update(data.payload);
+    let mut n = 0usize;
+    let ok = put(out, &mut n, &[SIGNED_VERSION])
+        && put(out, &mut n, &env.from.to_le_bytes())
+        && put(out, &mut n, &env.id.to_le_bytes())
+        && put(out, &mut n, &env.to.to_le_bytes())
+        && put(out, &mut n, &data.portnum.to_le_bytes())
+        && put(out, &mut n, &data.request_id.to_le_bytes())
+        && put(out, &mut n, &data.reply_id.to_le_bytes())
+        && put(out, &mut n, &data.emoji.to_le_bytes())
+        && put(out, &mut n, &data.bitfield.unwrap_or(0).to_le_bytes())
+        && put(out, &mut n, &[flags])
+        && put(out, &mut n, data.payload);
+    if ok {
+        out.get(..n)
+    } else {
+        None
+    }
 }
 
 /// What the signature field's length alone says, before any arithmetic.
@@ -105,31 +141,57 @@ pub fn shape(field: &[u8]) -> Shape<'_> {
 }
 
 /// Check the signature carried in `data` against the sender's X25519 public
-/// key.
-#[must_use]
-pub fn check(sender_key: &[u8; KEY_LEN], env: &Envelope, data: &Data<'_>) -> Verdict {
+/// key, through `crypto`.
+///
+/// # Errors
+///
+/// [`Error::Unsupported`] for a payload longer than the wire carries, and
+/// whatever the provider reports for its own failure, such as
+/// [`Error::Hardware`]. A signature that does not verify is not an error: it
+/// is [`Verdict::Invalid`].
+pub fn check(
+    crypto: &(impl Crypto + ?Sized),
+    sender_key: &[u8; KEY_LEN],
+    env: &Envelope,
+    data: &Data<'_>,
+) -> Result<Verdict, Error> {
     let sig = match shape(data.xeddsa_signature) {
-        Shape::Absent => return Verdict::Unsigned,
-        Shape::Malformed => return Verdict::Malformed,
+        Shape::Absent => return Ok(Verdict::Unsigned),
+        Shape::Malformed => return Ok(Verdict::Malformed),
         Shape::Candidate(sig) => sig,
     };
-    if xeddsa::verify_with(sender_key, sig, &|h: &mut Sha512| absorb(h, env, data)) {
-        Verdict::Valid
-    } else {
-        Verdict::Invalid
+    let mut buf = [0u8; SIGNED_MAX];
+    let message = signed_bytes(env, data, &mut buf).ok_or(Error::Unsupported)?;
+    match crypto.xeddsa_verify(sender_key, message, sig) {
+        Ok(()) => Ok(Verdict::Valid),
+        Err(Error::InvalidSignature) => Ok(Verdict::Invalid),
+        Err(other) => Err(other),
     }
 }
 
-/// Sign a packet this node originates. Any signature already in `data` is
-/// ignored, because it is not part of the signed bytes.
+/// Sign a packet this node originates, through `crypto`. Any signature
+/// already in `data` is ignored, because it is not part of the signed bytes.
 ///
 /// `random` is 64 fresh bytes from a cryptographic generator; see
-/// [`xeddsa::sign`]. Whether to sign at all, which the documentation ties to
-/// the packet fitting in one frame with its signature, is the caller's
-/// decision: this crate does not know the frame budget at this layer.
-#[must_use]
-pub fn sign(private_key: &[u8; KEY_LEN], env: &Envelope, data: &Data<'_>, random: &[u8; RANDOM_LEN]) -> [u8; SIGNATURE_LEN] {
-    xeddsa::sign_with(private_key, random, &|h: &mut Sha512| absorb(h, env, data))
+/// [`crate::xeddsa::sign`]. Whether to sign at all, which the documentation
+/// ties to the packet fitting in one frame with its signature, is the
+/// caller's decision: this crate does not know the frame budget at this layer.
+///
+/// # Errors
+///
+/// [`Error::Unsupported`] for a payload longer than the wire carries or a key
+/// slot the provider does not hold, and whatever the provider reports for its
+/// own failure.
+pub fn sign(
+    crypto: &(impl Crypto + ?Sized),
+    private_key: SecretKey<'_>,
+    env: &Envelope,
+    data: &Data<'_>,
+    random: &[u8; RANDOM_LEN],
+) -> Result<[u8; SIGNATURE_LEN], Error> {
+    let mut buf = [0u8; SIGNED_MAX];
+    let message = signed_bytes(env, data, &mut buf).ok_or(Error::Unsupported)?;
+    crypto.xeddsa_sign(private_key, message, random)
 }
 
 /// The node number a public key implies: CRC-32 of the 32 key bytes.
@@ -156,7 +218,18 @@ pub fn node_num_for_key(public_key: &[u8; KEY_LEN]) -> u32 {
 /// contact: the key must imply the sender's number and the signature must
 /// verify under it. A packet from a node whose key is already stored is
 /// checked with [`check`] instead, against the stored key.
-#[must_use]
-pub fn first_contact_acceptable(public_key: &[u8; KEY_LEN], env: &Envelope, data: &Data<'_>) -> bool {
-    node_num_for_key(public_key) == env.from && check(public_key, env, data) == Verdict::Valid
+///
+/// # Errors
+///
+/// As [`check`], for a provider failure.
+pub fn first_contact_acceptable(
+    crypto: &(impl Crypto + ?Sized),
+    public_key: &[u8; KEY_LEN],
+    env: &Envelope,
+    data: &Data<'_>,
+) -> Result<bool, Error> {
+    if node_num_for_key(public_key) != env.from {
+        return Ok(false);
+    }
+    Ok(check(crypto, public_key, env, data)? == Verdict::Valid)
 }

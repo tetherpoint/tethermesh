@@ -29,6 +29,7 @@
 
 extern crate std;
 use super::*;
+use tethermesh::crypto::ccm_encrypt_in_place_aad;
 
 const GK: [u8; 32] = [7u8; 32];
 const HDR: [u8; HEADER_LEN] = [
@@ -371,4 +372,59 @@ fn seal_composes_the_nonce_and_aad_the_way_the_spec_says() {
         "seal must encrypt under the SPEC's nonce and AAD, not merely under one \
          it agrees with itself about"
     );
+}
+
+/// A provider whose every primitive this bundle uses reports a hardware fault.
+struct Failing;
+
+impl Crypto for Failing {
+    fn sha256(&self, _: &[u8]) -> Result<[u8; 32], backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+    fn aes256_ccm_encrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &mut [u8]) -> Result<(), backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+    fn aes256_ccm_decrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &[u8]) -> Result<(), backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+}
+
+/// Only the key derivation works, so the CCM call is the one that must fail.
+struct FailingCcm;
+
+impl Crypto for FailingCcm {
+    fn aes256_ccm_encrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &mut [u8]) -> Result<(), backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+    fn aes256_ccm_decrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &[u8]) -> Result<(), backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+}
+
+/// Only the CCM works, so the key derivation is the one that must fail.
+struct FailingKdf;
+
+impl Crypto for FailingKdf {
+    fn sha256(&self, _: &[u8]) -> Result<[u8; 32], backend::Error> {
+        Err(backend::Error::Hardware)
+    }
+}
+
+#[test]
+fn seal_and_open_use_the_provider_they_are_given() {
+    // Both providers give the same bytes, so only a failing one shows that
+    // the key derivation and the CCM both go through it, and that a provider
+    // fault is never reported as a tag failure.
+    let group = GroupEpoch { group_key: &GK, group_id: 0xCAFE, epoch: 0 };
+    let binding = Binding { header: &HDR, from: 0x7e57_0001, id: 0x0bad_c0de };
+    let mut buf = [0u8; 96];
+    let fault = Err(Error::Crypto(backend::Error::Hardware));
+    assert_eq!(seal_with(&Failing, &group, &binding, MsgType::Data, b"x", &mut buf), fault);
+    assert_eq!(seal_with(&FailingCcm, &group, &binding, MsgType::Data, b"x", &mut buf), fault);
+    assert_eq!(seal_with(&FailingKdf, &group, &binding, MsgType::Data, b"x", &mut buf), fault);
+    let n = seal(&group, &binding, MsgType::Data, b"x", &mut buf).expect("software seal");
+    assert_eq!(open_in_place_with(&Failing, &GK, &binding, &mut buf[..n]), fault);
+    assert_eq!(open_in_place_with(&FailingCcm, &GK, &binding, &mut buf[..n]), fault);
+    assert_eq!(open_in_place_with(&FailingKdf, &GK, &binding, &mut buf[..n]), fault);
+    assert_eq!(open_in_place_with(&Software, &GK, &binding, &mut buf[..n]), Ok(1));
 }

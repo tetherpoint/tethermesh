@@ -119,10 +119,10 @@
 
 use core::slice;
 
+use tethermesh::backend::{ccm_open_appended_tag, ccm_seal_appending_tag, Crypto, Error as CryptoError, SecretKey, Software};
 use tethermesh::channel;
 use tethermesh::crypto;
 use tethermesh::header;
-use tethermesh::sha256::sha256;
 use tethermesh::delivery::{self, Error as DeliveryError, Outbox, RetryPolicy};
 use tethermesh::frame;
 use tethermesh::message::{Data, PortNum, User};
@@ -1242,7 +1242,11 @@ pub unsafe extern "C" fn tm_x25519_public(
     for (d, s) in scalar.iter_mut().zip(src.iter()) {
         *d = *s;
     }
-    let public = x25519::public_key(&scalar);
+    // Through the provider, as every primitive here is. The software provider
+    // cannot fail for a key given as bytes.
+    let Ok(public) = Software.public_key(SecretKey::Bytes(&scalar)) else {
+        return TM_E_ARG;
+    };
     let dst = unsafe { slice::from_raw_parts_mut(out, out_cap) };
     for (d, s) in dst.iter_mut().zip(public.iter()) {
         *d = *s;
@@ -1459,10 +1463,15 @@ pub unsafe extern "C" fn tm_pki_agree(
     for (d, s) in peer_k.iter_mut().zip(unsafe { slice::from_raw_parts(peer_public, peer_public_len) }) {
         *d = *s;
     }
-    let Some(shared) = x25519::x25519(&priv_k, &peer_k) else {
-        return TM_E_SMALL_ORDER;
+    let shared = match Software.x25519(SecretKey::Bytes(&priv_k), &peer_k) {
+        Ok(shared) => shared,
+        Err(CryptoError::SmallOrderPeer) => return TM_E_SMALL_ORDER,
+        Err(_) => return TM_E_ARG,
     };
-    unsafe { (*out).bytes = sha256(&shared) };
+    let Ok(key) = Software.sha256(&shared) else {
+        return TM_E_ARG;
+    };
+    unsafe { (*out).bytes = key };
     TM_OK
 }
 
@@ -1537,13 +1546,13 @@ pub unsafe extern "C" fn tm_pki_decrypt(
     let Some(sealed) = body.get_mut(..sealed_len) else {
         return TM_E_SHORT;
     };
-    match crypto::ccm_decrypt_in_place(unsafe { &(*key).bytes }, &nonce, sealed, crypto::CCM_TAG_LEN) {
+    match ccm_open_appended_tag(&Software, unsafe { &(*key).bytes }, &nonce, &[], sealed, crypto::CCM_TAG_LEN) {
         Ok(n) => {
             unsafe { *payload = sealed.as_ptr() };
             unsafe { *payload_len = n };
             TM_OK
         }
-        Err(crypto::CcmError::Unauthentic) => TM_E_UNAUTHENTIC,
+        Err(CryptoError::Ccm(crypto::CcmError::Unauthentic)) => TM_E_UNAUTHENTIC,
         Err(_) => TM_E_SHORT,
     }
 }
@@ -1586,9 +1595,9 @@ pub unsafe extern "C" fn tm_pki_encode(
     };
 
     let nonce = pki_nonce(id, extra_nonce.to_le_bytes(), from);
-    let Ok(sealed) = crypto::ccm_encrypt_in_place(
-        unsafe { &(*key).bytes }, &nonce, &mut work, plain_len, crypto::CCM_TAG_LEN,
-    ) else {
+    let Ok(sealed) =
+        ccm_seal_appending_tag(&Software, unsafe { &(*key).bytes }, &nonce, &[], &mut work, plain_len, crypto::CCM_TAG_LEN)
+    else {
         return TM_E_SHORT;
     };
 

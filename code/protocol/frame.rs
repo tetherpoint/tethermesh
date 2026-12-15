@@ -33,7 +33,8 @@
 //! attacker who deduces one plaintext can reuse the `(packet_id, sender)`
 //! pair. Treat a decoded frame as attacker-controlled input all the way up.
 
-use crate::crypto::{ctr_apply, nonce, BLOCK};
+use crate::backend::{self, Crypto, Software};
+use crate::crypto::{nonce, BLOCK};
 use crate::header::{Header, HEADER_LEN};
 
 /// Largest payload the wire carries, per `Constants.DATA_PAYLOAD_LEN`.
@@ -55,6 +56,9 @@ pub enum Error {
     PayloadTooLong,
     /// The caller's output buffer cannot hold the result.
     BufferTooSmall,
+    /// The crypto provider could not apply the keystream, such as a hardware
+    /// accelerator reporting a fault. The software provider never does.
+    Crypto(backend::Error),
 }
 
 /// Build a frame into `out`, returning its length.
@@ -77,7 +81,23 @@ pub fn encode(
     extra_nonce: u32,
     out: &mut [u8],
 ) -> Result<usize, Error> {
-    encode_bounded(header, plaintext, key, extra_nonce, MAX_PAYLOAD, out)
+    encode_with(&Software, header, plaintext, key, extra_nonce, out)
+}
+
+/// [`encode`], with the keystream applied by `crypto`.
+///
+/// # Errors
+///
+/// As [`encode`], and [`Error::Crypto`] for a provider failure.
+pub fn encode_with(
+    crypto: &(impl Crypto + ?Sized),
+    header: &Header,
+    plaintext: &[u8],
+    key: &[u8; BLOCK],
+    extra_nonce: u32,
+    out: &mut [u8],
+) -> Result<usize, Error> {
+    encode_bounded_with(crypto, header, plaintext, key, extra_nonce, MAX_PAYLOAD, out)
 }
 
 /// Build a frame with an explicit payload ceiling.
@@ -120,6 +140,23 @@ pub fn encode_bounded(
     max_payload: usize,
     out: &mut [u8],
 ) -> Result<usize, Error> {
+    encode_bounded_with(&Software, header, plaintext, key, extra_nonce, max_payload, out)
+}
+
+/// [`encode_bounded`], with the keystream applied by `crypto`.
+///
+/// # Errors
+///
+/// As [`encode_bounded`], and [`Error::Crypto`] for a provider failure.
+pub fn encode_bounded_with(
+    crypto: &(impl Crypto + ?Sized),
+    header: &Header,
+    plaintext: &[u8],
+    key: &[u8; BLOCK],
+    extra_nonce: u32,
+    max_payload: usize,
+    out: &mut [u8],
+) -> Result<usize, Error> {
     if plaintext.len() > max_payload {
         return Err(Error::PayloadTooLong);
     }
@@ -139,7 +176,9 @@ pub fn encode_bounded(
         *d = *s;
     }
 
-    ctr_apply(key, &nonce(header.id, header.from, extra_nonce), body_dst);
+    crypto
+        .aes128_ctr_apply_keystream(key, &nonce(header.id, header.from, extra_nonce), body_dst)
+        .map_err(Error::Crypto)?;
     Ok(total)
 }
 
@@ -159,9 +198,25 @@ pub fn decode_in_place<'a>(
     key: &[u8; BLOCK],
     extra_nonce: u32,
 ) -> Result<(Header, &'a [u8]), Error> {
+    decode_in_place_with(&Software, frame, key, extra_nonce)
+}
+
+/// [`decode_in_place`], with the keystream applied by `crypto`.
+///
+/// # Errors
+///
+/// As [`decode_in_place`], and [`Error::Crypto`] for a provider failure.
+pub fn decode_in_place_with<'a>(
+    crypto: &(impl Crypto + ?Sized),
+    frame: &'a mut [u8],
+    key: &[u8; BLOCK],
+    extra_nonce: u32,
+) -> Result<(Header, &'a [u8]), Error> {
     let header = Header::decode(frame).ok_or(Error::TooShort)?;
     let body = frame.get_mut(HEADER_LEN..).ok_or(Error::TooShort)?;
-    ctr_apply(key, &nonce(header.id, header.from, extra_nonce), body);
+    crypto
+        .aes128_ctr_apply_keystream(key, &nonce(header.id, header.from, extra_nonce), body)
+        .map_err(Error::Crypto)?;
     Ok((header, body))
 }
 

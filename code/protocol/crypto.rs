@@ -418,6 +418,15 @@ pub enum CcmError {
     Unauthentic,
     /// Nonce length outside what this construction supports.
     BadNonce,
+    /// A tag length CCM does not define. RFC 3610 allows 4, 6, 8, 10, 12, 14
+    /// and 16 bytes, and nothing else: a zero-length tag would authenticate
+    /// anything, and a tag longer than the block has no bytes to fill it.
+    BadTagLen,
+}
+
+/// Whether `len` is a tag length CCM defines.
+const fn tag_len_ok(len: usize) -> bool {
+    len >= 4 && len <= BLOCK && len % 2 == 0
 }
 
 /// Tag length used by Meshtastic direct messages, in bytes.
@@ -517,18 +526,100 @@ fn ctr_xor(aes: &Aes256, a0: &[u8; BLOCK], data: &mut [u8]) {
     }
 }
 
-/// Decrypt and authenticate in place. `buf` is `ciphertext || tag`.
+/// Encrypt in place and return the tag separately, with additional
+/// authenticated data.
 ///
-/// Returns the plaintext length, which is `buf.len() - tag_len`.
+/// **The shape is the common detached-tag AEAD form**: a fixed-length nonce,
+/// the associated data, the message buffer, and the tag apart from it.
+/// `tag.len()` chooses the tag length.
 ///
-/// **The tag is checked before the plaintext is offered.** On
-/// [`CcmError::Unauthentic`] the buffer holds whatever the keystream produced
-/// and must be discarded — a forged direct message decrypts to *something*,
-/// and the tag is the only thing that says it is not real.
+/// `aad` is **authenticated but not transmitted**. That is what lets the
+/// extension suite bind the 16-byte cleartext header for zero extra bytes: the
+/// header is already on the wire, so covering it costs no airtime.
 ///
 /// # Errors
 ///
-/// [`CcmError`] on a short buffer, a bad nonce, or a tag mismatch.
+/// [`CcmError::BadTagLen`] for a tag length CCM does not define.
+pub fn ccm_encrypt_in_place_detached(
+    key: &[u8; 32],
+    nonce: &[u8; CCM_NONCE_LEN],
+    aad: &[u8],
+    buffer: &mut [u8],
+    tag: &mut [u8],
+) -> Result<(), CcmError> {
+    if !tag_len_ok(tag.len()) {
+        return Err(CcmError::BadTagLen);
+    }
+    let (b0, a0) = ccm_blocks(nonce, buffer.len(), tag.len(), !aad.is_empty())?;
+    let aes = Aes256::new(key);
+
+    let mac = cbc_mac(&aes, &b0, aad, buffer);
+    ctr_xor(&aes, &a0, buffer);
+
+    // The tag is the MAC encrypted with counter 0.
+    let mut s0 = a0;
+    aes.encrypt_block(&mut s0);
+    for (i, t) in tag.iter_mut().enumerate() {
+        *t = at(&mac, i) ^ at(&s0, i);
+    }
+    Ok(())
+}
+
+/// Decrypt and verify in place, with the tag given separately.
+///
+/// **The shape is the common detached-tag AEAD form**, as for
+/// [`ccm_encrypt_in_place_detached`].
+///
+/// **On [`CcmError::Unauthentic`] the buffer is put back to the ciphertext it
+/// held**, so no unauthenticated plaintext is left for a caller to use by
+/// mistake. CCM's MAC covers the plaintext, so the message has to be decrypted
+/// before it can be checked; re-applying the keystream undoes that. A
+/// different `aad` fails exactly as a corrupted ciphertext does.
+///
+/// # Errors
+///
+/// [`CcmError::BadTagLen`] for a tag length CCM does not define,
+/// [`CcmError::Unauthentic`] for a tag that does not verify.
+pub fn ccm_decrypt_in_place_detached(
+    key: &[u8; 32],
+    nonce: &[u8; CCM_NONCE_LEN],
+    aad: &[u8],
+    buffer: &mut [u8],
+    tag: &[u8],
+) -> Result<(), CcmError> {
+    if !tag_len_ok(tag.len()) {
+        return Err(CcmError::BadTagLen);
+    }
+    let (b0, a0) = ccm_blocks(nonce, buffer.len(), tag.len(), !aad.is_empty())?;
+    let aes = Aes256::new(key);
+
+    let mut s0 = a0;
+    aes.encrypt_block(&mut s0);
+    ctr_xor(&aes, &a0, buffer);
+    let expect = cbc_mac(&aes, &b0, aad, buffer);
+
+    // No early exit on the first differing byte.
+    let mut diff = 0u8;
+    for (i, t) in tag.iter().enumerate() {
+        diff |= at(&expect, i) ^ at(&s0, i) ^ *t;
+    }
+    if diff != 0 {
+        ctr_xor(&aes, &a0, buffer);
+        return Err(CcmError::Unauthentic);
+    }
+    Ok(())
+}
+
+/// Decrypt and authenticate in place. `buf` is `ciphertext || tag`.
+///
+/// Returns the plaintext length, which is `buf.len() - tag_len`. A wrapper
+/// over [`ccm_decrypt_in_place_detached`] for callers holding the tag at the
+/// end of the message, as a Meshtastic direct message carries it.
+///
+/// # Errors
+///
+/// [`CcmError`] on a short buffer, a bad nonce, an undefined tag length, or a
+/// tag mismatch.
 pub fn ccm_decrypt_in_place(
     key: &[u8; 32],
     nonce: &[u8],
@@ -538,18 +629,13 @@ pub fn ccm_decrypt_in_place(
     ccm_decrypt_in_place_aad(key, nonce, &[], buf, tag_len)
 }
 
-/// Decrypt and verify, with additional authenticated data.
-///
-/// `aad` is **authenticated but not transmitted**. That is what lets the
-/// extension suite bind the 16-byte cleartext header for zero extra bytes: the
-/// header is already on the wire, so covering it costs no airtime.
-///
-/// A different `aad` fails exactly as a corrupted ciphertext does —
-/// [`CcmError::Unauthentic`], and the plaintext must not be used.
+/// Decrypt and verify, with additional authenticated data. `buf` is
+/// `ciphertext || tag`; see [`ccm_decrypt_in_place_detached`].
 ///
 /// # Errors
 ///
-/// [`CcmError`] on a short buffer, a bad nonce, or a tag that does not verify.
+/// [`CcmError`] on a short buffer, a bad nonce, an undefined tag length, or a
+/// tag that does not verify.
 pub fn ccm_decrypt_in_place_aad(
     key: &[u8; 32],
     nonce: &[u8],
@@ -558,33 +644,17 @@ pub fn ccm_decrypt_in_place_aad(
     tag_len: usize,
 ) -> Result<usize, CcmError> {
     let msg_len = buf.len().checked_sub(tag_len).ok_or(CcmError::TooShort)?;
-    let (b0, a0) = ccm_blocks(nonce, msg_len, tag_len, !aad.is_empty())?;
-    let aes = Aes256::new(key);
-
-    // Recover the tag first: it is encrypted with counter 0.
-    let mut received = [0u8; BLOCK];
-    for (i, b) in buf.iter().skip(msg_len).take(tag_len).enumerate() {
-        set(&mut received, i, *b);
+    let nonce = <&[u8; CCM_NONCE_LEN]>::try_from(nonce).map_err(|_| CcmError::BadNonce)?;
+    // The tag is copied out rather than split off: `split_at_mut` is emitted
+    // as a function of its own at this optimisation level, panic included,
+    // and check_rust_rules.sh refuses it. A tag is at most one block.
+    let mut tag = [0u8; BLOCK];
+    let tag = tag.get_mut(..tag_len).ok_or(CcmError::BadTagLen)?;
+    for (d, s) in tag.iter_mut().zip(buf.iter().skip(msg_len)) {
+        *d = *s;
     }
-    let mut s0 = a0;
-    aes.encrypt_block(&mut s0);
-    for i in 0..tag_len {
-        let v = at(&received, i) ^ at(&s0, i);
-        set(&mut received, i, v);
-    }
-
     let body = buf.get_mut(..msg_len).ok_or(CcmError::TooShort)?;
-    ctr_xor(&aes, &a0, body);
-
-    let expect = cbc_mac(&aes, &b0, aad, body);
-    // Constant-time-ish comparison: no early exit on the first differing byte.
-    let mut diff = 0u8;
-    for i in 0..tag_len {
-        diff |= at(&expect, i) ^ at(&received, i);
-    }
-    if diff != 0 {
-        return Err(CcmError::Unauthentic);
-    }
+    ccm_decrypt_in_place_detached(key, nonce, aad, body, tag)?;
     Ok(msg_len)
 }
 
@@ -595,7 +665,7 @@ pub fn ccm_decrypt_in_place_aad(
 ///
 /// # Errors
 ///
-/// [`CcmError`] on a short buffer or a bad nonce.
+/// [`CcmError`] on a short buffer, a bad nonce or an undefined tag length.
 pub fn ccm_encrypt_in_place(
     key: &[u8; 32],
     nonce: &[u8],
@@ -606,14 +676,12 @@ pub fn ccm_encrypt_in_place(
     ccm_encrypt_in_place_aad(key, nonce, &[], buf, msg_len, tag_len)
 }
 
-/// Encrypt and authenticate, with additional authenticated data.
-///
-/// See [`ccm_decrypt_in_place_aad`] for what `aad` buys and what it costs
-/// (nothing, on the wire).
+/// Encrypt and authenticate, with additional authenticated data, appending
+/// the tag; see [`ccm_encrypt_in_place_detached`].
 ///
 /// # Errors
 ///
-/// [`CcmError`] on a short buffer or a bad nonce.
+/// [`CcmError`] on a short buffer, a bad nonce or an undefined tag length.
 pub fn ccm_encrypt_in_place_aad(
     key: &[u8; 32],
     nonce: &[u8],
@@ -623,21 +691,15 @@ pub fn ccm_encrypt_in_place_aad(
     tag_len: usize,
 ) -> Result<usize, CcmError> {
     let total = msg_len.checked_add(tag_len).ok_or(CcmError::TooShort)?;
-    if buf.len() < total {
-        return Err(CcmError::TooShort);
-    }
-    let (b0, a0) = ccm_blocks(nonce, msg_len, tag_len, !aad.is_empty())?;
-    let aes = Aes256::new(key);
-
+    let nonce = <&[u8; CCM_NONCE_LEN]>::try_from(nonce).map_err(|_| CcmError::BadNonce)?;
+    let tail = buf.get(msg_len..total).ok_or(CcmError::TooShort)?.len();
+    let mut tag = [0u8; BLOCK];
+    let tag = tag.get_mut(..tail).ok_or(CcmError::BadTagLen)?;
     let body = buf.get_mut(..msg_len).ok_or(CcmError::TooShort)?;
-    let tag = cbc_mac(&aes, &b0, aad, body);
-    ctr_xor(&aes, &a0, body);
-
-    let mut s0 = a0;
-    aes.encrypt_block(&mut s0);
-    for i in 0..tag_len {
-        let v = at(&tag, i) ^ at(&s0, i);
-        set(buf, msg_len.wrapping_add(i), v);
+    ccm_encrypt_in_place_detached(key, nonce, aad, body, tag)?;
+    let dst = buf.get_mut(msg_len..total).ok_or(CcmError::TooShort)?;
+    for (d, s) in dst.iter_mut().zip(tag.iter()) {
+        *d = *s;
     }
     Ok(total)
 }

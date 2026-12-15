@@ -28,6 +28,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use super::*;
+use tethermesh::sha256::sha256;
 use tethermesh::delivery::acknowledgement;
 use tethermesh::message::PortNum;
 

@@ -163,7 +163,9 @@ impl Crypto for MyPart {
 }
 ```
 
-Everything else — X25519, AES-CTR, both CCM directions — falls through to the portable implementation unchanged. `tests/host_unit/main.rs::overriding_one_primitive_leaves_the_others_alone` is that guarantee as a test, and it has been seen red.
+Everything else — X25519, SHA-512, AES-CTR, both CCM directions, XEdDSA verification and signing — falls through to the portable implementation unchanged. `tests/host_unit/main.rs::overriding_one_primitive_leaves_the_others_alone` is that guarantee as a test, and it has been seen red.
+
+The trait's methods take the forms widely used crypto libraries share — a whole digest, a keystream applied in place, an AEAD with a detached tag, verify and sign over one message — rather than copying any one library's API, because which provider implementations run is still undecided (`docs/CRYPTO-DEPENDENCY.md`). A provider over a vetted library or a hardware engine is then a thin adapter. `tests/host_unit/provider.rs` is one, built on third-party crates the tests already had. Frames, the groups bundle, packet signatures and the C API reach crypto only through the trait, and a provider that fails every call is how the tests show none of them bypasses it.
 
 Use `backend::Software` to state explicitly that no accelerator is in play, rather than leaving it implicit.
 

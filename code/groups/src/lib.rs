@@ -45,9 +45,8 @@
 #[cfg(kani)]
 mod proofs;
 
-use tethermesh::crypto::{
-    ccm_decrypt_in_place_aad, ccm_encrypt_in_place_aad, CcmError, CCM_NONCE_LEN, CCM_TAG_LEN,
-};
+use tethermesh::backend::{self, ccm_open_appended_tag, ccm_seal_appending_tag, Crypto, Software};
+use tethermesh::crypto::{CcmError, CCM_NONCE_LEN, CCM_TAG_LEN};
 use tethermesh::header::HEADER_LEN;
 use tethermesh::sha256::sha256;
 
@@ -137,6 +136,19 @@ pub enum Error {
     /// The epoch byte would wrap, which would reuse nonces. See
     /// [`Roster::bump_epoch`].
     EpochExhausted,
+    /// The crypto provider failed, such as a hardware accelerator reporting a
+    /// fault. Never a tag failure, which is [`Error::Unauthentic`]. The
+    /// software provider never returns it.
+    Crypto(backend::Error),
+}
+
+impl From<backend::Error> for Error {
+    fn from(e: backend::Error) -> Self {
+        match e {
+            backend::Error::Ccm(c) => Self::from(c),
+            other => Self::Crypto(other),
+        }
+    }
 }
 
 impl From<CcmError> for Error {
@@ -187,6 +199,32 @@ pub fn aad_from_header(header: &[u8; HEADER_LEN]) -> [u8; AAD_LEN] {
 /// truncate inconsistently at the two ends.
 #[must_use]
 pub fn epoch_key(group_key: &[u8; 32], epoch: u8) -> [u8; 32] {
+    let (input, n) = kdf_input(group_key, epoch);
+    match input.get(..n) {
+        Some(slice) => sha256(slice),
+        // Unreachable: the array is sized for exactly this. Returning a hash of
+        // the whole buffer rather than panicking, because the crate rules
+        // forbid a panic path and a wrong key fails loudly at the tag anyway.
+        None => sha256(&input),
+    }
+}
+
+/// [`epoch_key`], with the digest computed by `crypto`.
+///
+/// # Errors
+///
+/// Whatever the provider reports for its own failure.
+pub fn epoch_key_with(
+    crypto: &(impl Crypto + ?Sized),
+    group_key: &[u8; 32],
+    epoch: u8,
+) -> Result<[u8; 32], backend::Error> {
+    let (input, n) = kdf_input(group_key, epoch);
+    crypto.sha256(input.get(..n).unwrap_or(&input))
+}
+
+/// The key-derivation input, and how many of its bytes are used.
+fn kdf_input(group_key: &[u8; 32], epoch: u8) -> ([u8; 32 + 20 + 1], usize) {
     let mut input = [0u8; 32 + 20 + 1];
     let mut n: usize = 0;
     for (d, s) in input.iter_mut().zip(group_key.iter()) {
@@ -203,13 +241,7 @@ pub fn epoch_key(group_key: &[u8; 32], epoch: u8) -> [u8; 32] {
         *d = epoch;
     }
     n = n.wrapping_add(1);
-    match input.get(..n) {
-        Some(slice) => sha256(slice),
-        // Unreachable: the array is sized for exactly this. Returning a hash of
-        // the whole buffer rather than panicking, because the crate rules
-        // forbid a panic path and a wrong key fails loudly at the tag anyway.
-        None => sha256(&input),
-    }
+    (input, n)
 }
 
 /// The CCM nonce for a frame.
@@ -322,6 +354,22 @@ pub fn seal(
     plaintext: &[u8],
     out: &mut [u8],
 ) -> Result<usize, Error> {
+    seal_with(&Software, group, binding, msg_type, plaintext, out)
+}
+
+/// [`seal`], with the key derivation and CCM done by `crypto`.
+///
+/// # Errors
+///
+/// As [`seal`], and [`Error::Crypto`] for a provider failure.
+pub fn seal_with(
+    crypto: &(impl Crypto + ?Sized),
+    group: &GroupEpoch<'_>,
+    binding: &Binding<'_>,
+    msg_type: MsgType,
+    plaintext: &[u8],
+    out: &mut [u8],
+) -> Result<usize, Error> {
     let GroupEpoch { group_key, group_id, epoch } = *group;
     if group_id == 0 {
         return Err(Error::BadGroupId);
@@ -356,10 +404,10 @@ pub fn seal(
         *d = *s;
     }
 
-    let key = epoch_key(group_key, epoch);
+    let key = epoch_key_with(crypto, group_key, epoch)?;
     let n = nonce(binding.from, binding.id, epoch);
     let aad = aad_from_header(binding.header);
-    let written = ccm_encrypt_in_place_aad(&key, &n, &aad, body, plaintext.len(), CCM_TAG_LEN)?;
+    let written = ccm_seal_appending_tag(crypto, &key, &n, &aad, body, plaintext.len(), CCM_TAG_LEN)?;
     HEADER_BYTES.checked_add(written).ok_or(Error::BufferTooSmall)
 }
 
@@ -414,6 +462,20 @@ pub fn open_in_place(
     binding: &Binding<'_>,
     buf: &mut [u8],
 ) -> Result<usize, Error> {
+    open_in_place_with(&Software, group_key, binding, buf)
+}
+
+/// [`open_in_place`], with the key derivation and CCM done by `crypto`.
+///
+/// # Errors
+///
+/// As [`open_in_place`], and [`Error::Crypto`] for a provider failure.
+pub fn open_in_place_with(
+    crypto: &(impl Crypto + ?Sized),
+    group_key: &[u8; 32],
+    binding: &Binding<'_>,
+    buf: &mut [u8],
+) -> Result<usize, Error> {
     let (epoch, group_id) = {
         let e = parse(buf)?;
         (e.epoch, e.group_id)
@@ -422,11 +484,11 @@ pub fn open_in_place(
         return Err(Error::BadGroupId);
     }
 
-    let key = epoch_key(group_key, epoch);
+    let key = epoch_key_with(crypto, group_key, epoch)?;
     let n = nonce(binding.from, binding.id, epoch);
     let aad = aad_from_header(binding.header);
     let body = buf.get_mut(HEADER_BYTES..).ok_or(Error::Malformed)?;
-    let len = ccm_decrypt_in_place_aad(&key, &n, &aad, body, CCM_TAG_LEN)?;
+    let len = ccm_open_appended_tag(crypto, &key, &n, &aad, body, CCM_TAG_LEN)?;
     Ok(len)
 }
 

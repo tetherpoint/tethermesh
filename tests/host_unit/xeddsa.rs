@@ -27,6 +27,23 @@ use tethermesh::xeddsa::{edwards_from_montgomery, sign, verify, verify_ed25519};
 
 use super::{captures_dir, hex_to_bytes, json_str, json_u32, objects};
 
+use tethermesh::backend::{SecretKey, Software};
+
+// The packet-signature functions take a crypto provider. These fixtures run
+// them through the software provider, the reference this crate ships; the
+// provider tests in main.rs show another provider gets the same answers.
+fn ps_check(key: &[u8; 32], env: &Envelope, data: &Data<'_>) -> Verdict {
+    packet_signature::check(&Software, key, env, data).expect("the software provider does not fail")
+}
+
+fn ps_sign(private: &[u8; 32], env: &Envelope, data: &Data<'_>, random: &[u8; 64]) -> [u8; 64] {
+    packet_signature::sign(&Software, SecretKey::Bytes(private), env, data, random).expect("the software provider does not fail")
+}
+
+fn ps_first_contact(key: &[u8; 32], env: &Envelope, data: &Data<'_>) -> bool {
+    packet_signature::first_contact_acceptable(&Software, key, env, data).expect("the software provider does not fail")
+}
+
 fn arr32(hex: &str) -> [u8; 32] {
     hex_to_bytes(hex).try_into().expect("32 bytes")
 }
@@ -276,7 +293,7 @@ fn every_signature_a_stock_node_made_verifies() {
     for p in &packets {
         let data = Data::decode(&p.data).expect("captured Data decodes");
         let env = Envelope { from: p.from, to: p.to, id: p.id };
-        let verdict = packet_signature::check(&key_for(&nodes, p.from), &env, &data);
+        let verdict = ps_check(&key_for(&nodes, p.from), &env, &data);
         let want = if p.signed { Verdict::Valid } else { Verdict::Unsigned };
         assert_eq!(verdict, want, "packet {:#010x} hop_limit {:?}", p.id, p.hop_limit);
         if verdict == Verdict::Valid {
@@ -313,7 +330,7 @@ fn a_relayed_copy_verifies_because_hop_fields_are_not_signed() {
     for p in copies {
         let data = Data::decode(&p.data).unwrap();
         let env = Envelope { from: p.from, to: p.to, id: p.id };
-        assert_eq!(packet_signature::check(&key_for(&nodes, p.from), &env, &data), Verdict::Valid);
+        assert_eq!(ps_check(&key_for(&nodes, p.from), &env, &data), Verdict::Valid);
     }
 }
 
@@ -327,7 +344,7 @@ fn every_covered_field_is_covered() {
     let key = key_for(&nodes, p.from);
     let data = Data::decode(&p.data).unwrap();
     let env = Envelope { from: p.from, to: p.to, id: p.id };
-    assert_eq!(packet_signature::check(&key, &env, &data), Verdict::Valid);
+    assert_eq!(ps_check(&key, &env, &data), Verdict::Valid);
 
     let envs = [
         Envelope { from: env.from ^ 1, ..env },
@@ -335,7 +352,7 @@ fn every_covered_field_is_covered() {
         Envelope { id: env.id ^ 1, ..env },
     ];
     for e in envs {
-        assert_eq!(packet_signature::check(&key, &e, &data), Verdict::Invalid, "{e:?}");
+        assert_eq!(ps_check(&key, &e, &data), Verdict::Invalid, "{e:?}");
     }
     let mut payload = data.payload.to_vec();
     payload[0] ^= 1;
@@ -350,12 +367,12 @@ fn every_covered_field_is_covered() {
         Data { payload: &payload, ..data },
     ];
     for (i, d) in altered.iter().enumerate() {
-        assert_eq!(packet_signature::check(&key, &env, d), Verdict::Invalid, "alteration {i}");
+        assert_eq!(ps_check(&key, &env, d), Verdict::Invalid, "alteration {i}");
     }
     // dest and source are NOT in the documented layout, so changing them must
     // leave the signature valid. If this fails, the layout changed.
     let uncovered = Data { dest: 1, source: 2, ..data };
-    assert_eq!(packet_signature::check(&key, &env, &uncovered), Verdict::Valid);
+    assert_eq!(ps_check(&key, &env, &uncovered), Verdict::Valid);
 }
 
 #[test]
@@ -367,7 +384,7 @@ fn a_signature_of_the_wrong_length_is_malformed_not_invalid() {
     for len in [1usize, 63, 65] {
         let sig = vec![0u8; len];
         let d = Data { xeddsa_signature: &sig, ..data };
-        assert_eq!(packet_signature::check(&key_for(&nodes, p.from), &env, &d), Verdict::Malformed, "{len}");
+        assert_eq!(ps_check(&key_for(&nodes, p.from), &env, &d), Verdict::Malformed, "{len}");
     }
 }
 
@@ -378,7 +395,7 @@ fn the_wrong_key_does_not_verify() {
     let other = nodes.iter().find(|n| n.num != p.from).unwrap();
     let data = Data::decode(&p.data).unwrap();
     let env = Envelope { from: p.from, to: p.to, id: p.id };
-    assert_eq!(packet_signature::check(&other.public, &env, &data), Verdict::Invalid);
+    assert_eq!(ps_check(&other.public, &env, &data), Verdict::Invalid);
 }
 
 #[test]
@@ -406,7 +423,7 @@ fn node_numbers_are_the_crc32_of_the_key() {
     let data = Data::decode(&p.data).unwrap();
     let key = key_for(&nodes, p.from);
     let env = Envelope { from: p.from, to: p.to, id: p.id };
-    assert!(packet_signature::first_contact_acceptable(&key, &env, &data));
+    assert!(ps_first_contact(&key, &env, &data));
 
     // The case the key-to-number rule exists for: a node signs, correctly,
     // while claiming another node's number. The signature verifies, so only
@@ -415,10 +432,10 @@ fn node_numbers_are_the_crc32_of_the_key() {
     let signer = nodes.iter().find(|n| n.num == p.from).unwrap();
     let victim = nodes.iter().find(|n| n.num != p.from).unwrap();
     let claimed = Envelope { from: victim.num, ..env };
-    let sig = packet_signature::sign(&signer.private, &claimed, &data, &[9u8; 64]);
+    let sig = ps_sign(&signer.private, &claimed, &data, &[9u8; 64]);
     let forged = Data { xeddsa_signature: &sig, ..data };
-    assert_eq!(packet_signature::check(&signer.public, &claimed, &forged), Verdict::Valid);
-    assert!(!packet_signature::first_contact_acceptable(&signer.public, &claimed, &forged));
+    assert_eq!(ps_check(&signer.public, &claimed, &forged), Verdict::Valid);
+    assert!(!ps_first_contact(&signer.public, &claimed, &forged));
 }
 
 #[test]
@@ -431,10 +448,34 @@ fn packets_signed_here_verify_under_the_same_rules() {
     for p in packets.iter().filter(|p| p.from == node.num) {
         let data = Data::decode(&p.data).unwrap();
         let env = Envelope { from: p.from, to: p.to, id: p.id };
-        let sig = packet_signature::sign(&node.private, &env, &data, &[0x5a; 64]);
+        let sig = ps_sign(&node.private, &env, &data, &[0x5a; 64]);
         assert_ne!(&sig[..], data.xeddsa_signature);
         let resigned = Data { xeddsa_signature: &sig, ..data };
-        assert_eq!(packet_signature::check(&node.public, &env, &resigned), Verdict::Valid);
+        assert_eq!(ps_check(&node.public, &env, &resigned), Verdict::Valid);
     }
 }
 
+#[test]
+fn a_third_party_provider_gives_the_same_verdict_on_every_captured_packet() {
+    // The same fixture through ed25519-dalek and curve25519-dalek, behind the
+    // same trait: the packet binding is provider-independent, and a provider
+    // built on vetted crates reads a stock node's signatures as ours does.
+    use super::provider::ThirdParty;
+    let (nodes, packets) = fixture();
+    let mut valid = 0;
+    for p in &packets {
+        let data = Data::decode(&p.data).expect("captured Data decodes");
+        let env = Envelope { from: p.from, to: p.to, id: p.id };
+        let key = key_for(&nodes, p.from);
+        let theirs = packet_signature::check(&ThirdParty, &key, &env, &data).expect("provider");
+        assert_eq!(theirs, ps_check(&key, &env, &data), "packet {:#010x}", p.id);
+        if theirs == Verdict::Valid {
+            valid += 1;
+        }
+        // Re-signed by each provider with the same randomness: the same bytes.
+        let node = nodes.iter().find(|n| n.num == p.from).expect("sender");
+        let a = packet_signature::sign(&ThirdParty, SecretKey::Bytes(&node.private), &env, &data, &[0x33; 64]).expect("provider");
+        assert_eq!(a, ps_sign(&node.private, &env, &data, &[0x33; 64]), "packet {:#010x} re-signed", p.id);
+    }
+    assert_eq!(valid, 5, "every signed packet verified through the third-party provider");
+}
