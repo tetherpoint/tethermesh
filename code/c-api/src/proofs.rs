@@ -139,20 +139,27 @@ fn tm_pki_decrypt_refuses_every_frame_too_short_to_hold_one() {
     assert!(rc == TM_E_SHORT, "a runt must be refused, not parsed");
 }
 
-/// The channel-key shorthand accepts exactly `1..=10` and refuses the rest.
+/// The channel-key shorthand accepts exactly `1..=255`, refuses `0`, and adds
+/// `index - 1` to the default key's last byte and nothing else.
 ///
 /// `0` means "no crypto" on the wire and must not silently yield a key. The
-/// range is small enough to test exhaustively by hand and easy to get wrong by
-/// one at either end, which is precisely why it is proven rather than sampled.
+/// range was `1..=10` until a stock node was observed using 11 to 255; the
+/// harness proves the boundary and the arithmetic for every byte rather than
+/// sampling either, because both ends are easy to get wrong by one.
 #[kani::proof]
 fn tm_key_from_index_accepts_exactly_the_defined_range() {
     let index: u8 = kani::any();
     let mut key = TmKey { bytes: [0u8; 16] };
     let rc = unsafe { tm_key_from_index(index, &mut key) };
-    if (1..=10).contains(&index) {
-        assert!(rc == TM_OK);
+    if index == 0 {
+        assert!(rc == TM_E_BAD_INDEX, "0 is not a key");
     } else {
-        assert!(rc == TM_E_BAD_INDEX, "0 is not a key, and neither is 11");
+        assert!(rc == TM_OK);
+        // The protocol crate's copy of the default key, not this crate's, so a
+        // wrong constant here cannot also be the expected value.
+        let mut want = tethermesh::crypto::DEFAULT_KEY;
+        want[15] = want[15].wrapping_add(index.wrapping_sub(1));
+        assert!(key.bytes == want, "index n is the default key plus n - 1 in the last byte");
     }
 }
 

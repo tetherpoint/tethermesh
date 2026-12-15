@@ -1,0 +1,213 @@
+{
+ "corpus": "hop_field_acceptance",
+ "captured": "2026-12-15",
+ "harness": "../../../meshtastic-oracle/hop_accept_observe.py, inside a private network namespace whose only interface is loopback",
+ "method": "One node per build, UDP_BROADCAST enabled. Text packets from a node number that does not exist (0x0badc0de), encrypted with the default channel key, injected onto the node's multicast group with chosen hop fields. Per packet: whether the node delivered it to its API client, and whether it relayed it, with the relayed hop fields. The valid 3/3 packet is the control: an instrument that does not deliver it measures nothing.",
+ "boundary": "protobuf MeshPacket over UDP. On air hop_limit and hop_start are 3-bit header fields, so 'absent' there reads as 0 and 'beyond 3 bits' cannot occur; the on-air consequence is a bench measurement, not this one.",
+ "builds": {
+  "2.8.3.65961e2-alpha": {
+   "digest": "sha256:3cbc35d32a47e529bbd9eb7f7805aa292401d9d5fb4d23ef45fcb30af03cd052",
+   "multicast_group": "239.0.0.69",
+   "results": [
+    {
+     "variant": "valid 3/3",
+     "hop_limit": 3,
+     "hop_start": 3,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 2,
+       "hop_start": 3,
+       "relay_node": 211
+      }
+     ]
+    },
+    {
+     "variant": "relayed once 2/3",
+     "hop_limit": 2,
+     "hop_start": 3,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 1,
+       "hop_start": 3,
+       "relay_node": 211
+      }
+     ]
+    },
+    {
+     "variant": "hop_start absent, limit 3",
+     "hop_limit": 3,
+     "hop_start": null,
+     "delivered_to_api": false,
+     "copies_on_udp": 1,
+     "relayed": false,
+     "relay_fields": []
+    },
+    {
+     "variant": "both absent (as UDP originators send)",
+     "hop_limit": null,
+     "hop_start": null,
+     "delivered_to_api": false,
+     "copies_on_udp": 1,
+     "relayed": false,
+     "relay_fields": []
+    },
+    {
+     "variant": "limit above start 3/2",
+     "hop_limit": 3,
+     "hop_start": 2,
+     "delivered_to_api": false,
+     "copies_on_udp": 1,
+     "relayed": false,
+     "relay_fields": []
+    },
+    {
+     "variant": "start beyond 3 bits 3/8",
+     "hop_limit": 3,
+     "hop_start": 8,
+     "delivered_to_api": false,
+     "copies_on_udp": 1,
+     "relayed": false,
+     "relay_fields": []
+    },
+    {
+     "variant": "max 7/7",
+     "hop_limit": 7,
+     "hop_start": 7,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 6,
+       "hop_start": 7,
+       "relay_node": 211
+      }
+     ]
+    }
+   ],
+   "long_name": {
+    "set_to_bytes": 39,
+    "stored_bytes": 24,
+    "broadcast_bytes": 24,
+    "received_39_byte_name_stored_bytes": 24
+   }
+  },
+  "2.7.26.54e0d8d": {
+   "digest": "sha256:23e92b1331a3a471eaef0c63cbca4365ca40b3111a9781cfdbe5a5114e5773d4",
+   "multicast_group": "224.0.0.69",
+   "results": [
+    {
+     "variant": "valid 3/3",
+     "hop_limit": 3,
+     "hop_start": 3,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 2,
+       "hop_start": 3,
+       "relay_node": 165
+      }
+     ]
+    },
+    {
+     "variant": "relayed once 2/3",
+     "hop_limit": 2,
+     "hop_start": 3,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 1,
+       "hop_start": 3,
+       "relay_node": 165
+      }
+     ]
+    },
+    {
+     "variant": "hop_start absent, limit 3",
+     "hop_limit": 3,
+     "hop_start": null,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 2,
+       "hop_start": null,
+       "relay_node": 165
+      }
+     ]
+    },
+    {
+     "variant": "both absent (as UDP originators send)",
+     "hop_limit": null,
+     "hop_start": null,
+     "delivered_to_api": true,
+     "copies_on_udp": 1,
+     "relayed": false,
+     "relay_fields": []
+    },
+    {
+     "variant": "limit above start 3/2",
+     "hop_limit": 3,
+     "hop_start": 2,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 2,
+       "hop_start": 2,
+       "relay_node": 165
+      }
+     ]
+    },
+    {
+     "variant": "start beyond 3 bits 3/8",
+     "hop_limit": 3,
+     "hop_start": 8,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 2,
+       "hop_start": 8,
+       "relay_node": 165
+      }
+     ]
+    },
+    {
+     "variant": "max 7/7",
+     "hop_limit": 7,
+     "hop_start": 7,
+     "delivered_to_api": true,
+     "copies_on_udp": 2,
+     "relayed": true,
+     "relay_fields": [
+      {
+       "hop_limit": 6,
+       "hop_start": 7,
+       "relay_node": 165
+      }
+     ]
+    }
+   ],
+   "long_name": {
+    "set_to_bytes": 39,
+    "stored_bytes": 39,
+    "broadcast_bytes": 39,
+    "received_39_byte_name_stored_bytes": 39
+   }
+  }
+ }
+}

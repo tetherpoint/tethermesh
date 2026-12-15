@@ -146,6 +146,17 @@ x25519-dalek = { version = "2", default-features = false, features = ["static_se
 # but a test binary has std, so as an oracle that costs nothing.
 libcrux-curve25519 = "0.0.8"
 rand = "0.8"
+# The reference Ed25519 for differential testing of XEdDSA, ONLY. BSD-3-Clause,
+# from the same audited family as x25519-dalek above, whose curve25519-dalek it
+# shares, so it adds one crate to the test graph and none to the library.
+# Its plain `verify` is the rule code/protocol/xeddsa.rs chose: s must be below
+# q, and R is compared as an encoding with the cofactorless equation, so the
+# two can be compared input for input. `verify_strict` is NOT the comparison:
+# it also rejects small-order keys, which neither specification asks for.
+ed25519-dalek = "2"
+# Already in the test graph through ed25519-dalek; named so the SHA-512 here can
+# be compared with it across many lengths, not only the FIPS examples.
+sha2 = "0.10"
 
 [lib]
 name = "tethermesh"

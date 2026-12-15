@@ -40,6 +40,8 @@ use tethermesh::routing::{
 use tethermesh::sha256::{sha256, Sha256};
 use tethermesh::x25519::{public_key, x25519};
 
+mod xeddsa;
+
 
 /// Frames from `on_air_frames.json` as `(portnum, raw_hex)`.
 ///
@@ -136,6 +138,21 @@ fn hex_to_bytes(hex: &str) -> Vec<u8> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("corpus contains non-hex in psk_hex"))
         .collect()
+}
+
+/// The innermost-object slices of a JSON document that contain `key`. Like
+/// [`vector_objects`], for corpora whose objects carry a different marker.
+pub(crate) fn objects<'a>(doc: &'a str, key: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(hit) = doc[from..].find(&format!("\"{key}\"")) {
+        let abs = from + hit;
+        let start = doc[..abs].rfind('{').expect("key outside any object");
+        let end = abs + doc[abs..].find('}').expect("unterminated object");
+        out.push(&doc[start..=end]);
+        from = end;
+    }
+    out
 }
 
 /// Split the corpus into the object slices that describe one vector each.
@@ -1183,7 +1200,7 @@ fn short_psk_indices_expand_to_the_documented_keys() {
     let Psk::Aes128(k1) = expand_psk(&[0x01]).unwrap() else { panic!() };
     assert_eq!(k1, DEFAULT_KEY, "index 1 is the default key unchanged");
 
-    // 2..=10 add n-1 to the LAST byte.
+    // 2..=255 add n-1 to the LAST byte.
     let Psk::Aes128(k2) = expand_psk(&[0x02]).unwrap() else { panic!() };
     assert_eq!(k2[15], DEFAULT_KEY[15].wrapping_add(1));
     assert_eq!(k2[..15], DEFAULT_KEY[..15]);
@@ -1191,10 +1208,34 @@ fn short_psk_indices_expand_to_the_documented_keys() {
     let Psk::Aes128(k10) = expand_psk(&[0x0a]).unwrap() else { panic!() };
     assert_eq!(k10[15], DEFAULT_KEY[15].wrapping_add(9));
 
-    assert_eq!(expand_psk(&[0x0b]), None, "index 11 is not defined");
+    let Psk::Aes128(k255) = expand_psk(&[0xff]).unwrap() else { panic!() };
+    assert_eq!(k255[15], DEFAULT_KEY[15].wrapping_add(254), "every non-zero byte is an index");
     assert!(matches!(expand_psk(&[0u8; 16]), Some(Psk::Aes128(_))));
     assert!(matches!(expand_psk(&[0u8; 32]), Some(Psk::Aes256(_))));
     assert_eq!(expand_psk(&[0u8; 7]), None, "undefined length must be rejected");
+}
+
+/// One-byte PSK indexes, against what two stock builds actually did with them.
+
+#[test]
+fn every_psk_index_a_stock_node_used_expands_to_the_key_it_used() {
+    let doc = fs::read_to_string(captures_dir().join("psk_index.json")).expect("fixture");
+    let rows = objects(&doc, "decrypts_under");
+    assert_eq!(rows.len(), 12, "six indexes on each of two builds");
+    for row in rows {
+        let index = json_u32(row, "index").expect("index") as u8;
+        let hash = json_u32(row, "channel_hash").expect("channel_hash") as u8;
+        let used = json_str(row, "decrypts_under").expect("decrypts_under");
+        let added: u8 = used.rsplit(' ').next().unwrap().parse().unwrap();
+        assert_eq!(added, index - 1, "the fixture's own claim, for index {index}");
+
+        let Some(Psk::Aes128(key)) = expand_psk(&[index]) else {
+            panic!("index {index} was refused, and a stock node used it")
+        };
+        assert_eq!(key[15], DEFAULT_KEY[15].wrapping_add(added), "index {index}");
+        assert_eq!(key[..15], DEFAULT_KEY[..15]);
+        assert_eq!(channel_hash(b"LongFast", &key), hash, "channel hash for index {index}");
+    }
 }
 
 /// End to end against real traffic: parse a captured frame, and rebuild it.

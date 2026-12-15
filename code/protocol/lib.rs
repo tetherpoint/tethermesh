@@ -60,10 +60,13 @@ pub mod header;
 pub mod history;
 pub mod message;
 pub mod packet_id;
+pub mod packet_signature;
 pub mod protobuf;
 pub mod routing;
 
 #[cfg(kani)]
 mod proofs;
 pub mod sha256;
+pub mod sha512;
 pub mod x25519;
+pub mod xeddsa;

@@ -37,8 +37,8 @@
 //!
 //! Meshtastic's PSK field is polymorphic on the wire: 0 bytes means no crypto,
 //! 16 or 32 bytes is a key, and **1 byte is a shorthand index** where `1` names
-//! the default channel key and `2..10` name that key with 1..9 added to its last
-//! byte. All of those are legitimate protocol inputs.
+//! the default channel key and `2..=255` name that key with `n - 1` added to its
+//! last byte. All of those are legitimate protocol inputs.
 //!
 //! A C function taking `(const uint8_t *psk, size_t len)` cannot distinguish
 //! them, and the failure is silent. Writing the harness for the link check, the
@@ -342,13 +342,17 @@ pub struct TmKey {
     pub bytes: [u8; 16],
 }
 
-/// The default channel key, from which every `1..10` shorthand is derived.
+/// The default channel key, from which every `1..=255` shorthand is derived.
 const DEFAULT_PSK: [u8; 16] = [
     0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59, 0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01,
 ];
 
-/// Expand the 1-byte shorthand: `1` is the default key, `2..=10` add 1..9 to its
-/// last byte. `0` means no crypto and is rejected here rather than silently
+/// Expand the 1-byte shorthand: `1` is the default key, `2..=255` add `n - 1` to
+/// its last byte. Indexes above 10 were refused until 2026-12-15, though a stock
+/// node accepts them; widening the accepted range changes no symbol or
+/// signature, and every index that worked before yields the same key.
+///
+/// `0` means no crypto and is rejected here rather than silently
 /// producing a key, because a caller asking for a key when there is none is
 /// making a mistake worth surfacing.
 /// # Safety
@@ -368,7 +372,7 @@ pub unsafe extern "C" fn tm_key_from_index(index: u8, out: *mut TmKey) -> i32 {
     if out.is_null() {
         return TM_E_ARG;
     }
-    if !(1..=10).contains(&index) {
+    if index == 0 {
         return TM_E_BAD_INDEX;
     }
     let mut k = DEFAULT_PSK;

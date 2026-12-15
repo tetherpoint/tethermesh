@@ -1,0 +1,84 @@
+{
+ "corpus": "psk_index",
+ "captured": "2026-12-15",
+ "harness": "../../../meshtastic-oracle/psk_index_observe.py, inside a private network namespace whose only interface is loopback",
+ "method": "The primary channel (empty name, so the hash uses the preset name LongFast) was set to a one-byte PSK, a text was sent, and the MeshPacket was captured off the UDP mesh. decrypts_under is the key under which the captured ciphertext decrypted to the text that was sent; channel_hash is the header byte the node put on the packet. Indexes 1 and 2 are the control: every reading agrees on them.",
+ "builds": {
+  "2.8.3.65961e2-alpha": [
+   {
+    "index": 1,
+    "stored_psk_hex": "01",
+    "channel_hash": 8,
+    "decrypts_under": "default key + 0"
+   },
+   {
+    "index": 2,
+    "stored_psk_hex": "02",
+    "channel_hash": 11,
+    "decrypts_under": "default key + 1"
+   },
+   {
+    "index": 10,
+    "stored_psk_hex": "0a",
+    "channel_hash": 3,
+    "decrypts_under": "default key + 9"
+   },
+   {
+    "index": 11,
+    "stored_psk_hex": "0b",
+    "channel_hash": 2,
+    "decrypts_under": "default key + 10"
+   },
+   {
+    "index": 32,
+    "stored_psk_hex": "20",
+    "channel_hash": 41,
+    "decrypts_under": "default key + 31"
+   },
+   {
+    "index": 255,
+    "stored_psk_hex": "ff",
+    "channel_hash": 246,
+    "decrypts_under": "default key + 254"
+   }
+  ],
+  "2.7.26.54e0d8d": [
+   {
+    "index": 1,
+    "stored_psk_hex": "01",
+    "channel_hash": 8,
+    "decrypts_under": "default key + 0"
+   },
+   {
+    "index": 2,
+    "stored_psk_hex": "02",
+    "channel_hash": 11,
+    "decrypts_under": "default key + 1"
+   },
+   {
+    "index": 10,
+    "stored_psk_hex": "0a",
+    "channel_hash": 3,
+    "decrypts_under": "default key + 9"
+   },
+   {
+    "index": 11,
+    "stored_psk_hex": "0b",
+    "channel_hash": 2,
+    "decrypts_under": "default key + 10"
+   },
+   {
+    "index": 32,
+    "stored_psk_hex": "20",
+    "channel_hash": 41,
+    "decrypts_under": "default key + 31"
+   },
+   {
+    "index": 255,
+    "stored_psk_hex": "ff",
+    "channel_hash": 246,
+    "decrypts_under": "default key + 254"
+   }
+  ]
+ }
+}

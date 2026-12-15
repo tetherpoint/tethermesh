@@ -13,6 +13,10 @@ Fixtures the day-to-day tests run against, so that testing does not depend on th
 | `channel_hash.json` | Known-answer vectors for the channel hash. Two rows observed from the oracle, the rest computed from the verified function. |
 | `oracle_observations.json` | Field-level observations captured at the oracle's radio boundary, produced by `../../../meshtastic-oracle/capture.py`. |
 | `udp_mesh_capture.json` | `MeshPacket`s captured off multicast `224.0.0.69:4403` with `UDP_BROADCAST` enabled. Confirms `relay_node` and the channel hash at a second boundary; shows `hop_limit = 0`, which is why this transport cannot answer the relay question. |
+| `xeddsa_2_8_3.json` | Two 2.8.3 nodes, one signing with `packet_signature_policy` BALANCED, captured off the UDP mesh with each `Data` decrypted. Five signed packets (a NodeInfo heard twice, at two hop limits, and three texts) and three unsigned controls. The nodes' keys are throwaway simulator keys and are kept so a test can show this crate derives the same public key. The packet-signature tests run against it. |
+| `hop_acceptance_2_8_3.json` | Which `hop_limit`/`hop_start` pairs a 2.8.3 node delivers and relays, beside 2.7.26 as the control, and what each build keeps of a 39-byte `long_name`. Packets were injected from a node that does not exist; the boundary is UDP, not the air. |
+| `psk_index.json` | One-byte PSK indexes 1, 2, 10, 11, 32 and 255 on both builds: the stored byte, the channel hash on the packet, and the key the captured ciphertext decrypted under. It is the evidence that every non-zero index is a key, which corrected a range this crate had wrong. |
+| `region_preset_sweep.json` | Every region value 1–40 at LongFast, and every preset value 0–17 in US, applied to both builds, with what each node printed: carrier, slot count, bandwidth, slot time and preamble. The source of the region and preset tables in `docs/WIRE_REFERENCE.md` § FIRMWARE 2.8.3. |
 
 ## The protobuf corpus is byte-exact; the radio observations are not
 

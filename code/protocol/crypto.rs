@@ -290,12 +290,17 @@ pub enum Psk {
 /// Expand a stored PSK into the key actually used.
 ///
 /// A single byte is an index, not a key: `0` means no encryption, `1` means
-/// the default channel key, and `2..=10` mean that key with `n - 1` added to
-/// its **last byte**. The reference logs `Expand short PSK #1` when it does
-/// this, and the default channel stores exactly one byte — so an
-/// implementation that fed the stored bytes straight to AES would compute a
-/// completely different key for the most common channel on the network, and
-/// would do so silently.
+/// the default channel key, and `2..=255` mean that key with `n - 1` added to
+/// its **last byte**. The range is every non-zero byte: the published
+/// encryption reference says so, and both pinned oracles were asked, on
+/// 2026-12-15, to use indexes 10, 11, 32 and 255 and each time encrypted under
+/// exactly that key (`tests/captures/psk_index.json`). An earlier version of
+/// this function stopped at 10, which refused channels a stock node joins.
+///
+/// The reference logs `Expand short PSK #1` when it does this, and the
+/// default channel stores exactly one byte — so an implementation that fed
+/// the stored bytes straight to AES would compute a completely different key
+/// for the most common channel on the network, and would do so silently.
 ///
 /// Returns `None` for a length the wire does not define.
 #[must_use]
@@ -306,9 +311,6 @@ pub fn expand_psk(stored: &[u8]) -> Option<Psk> {
             let idx = *stored.first()?;
             if idx == 0 {
                 return Some(Psk::None);
-            }
-            if idx > 10 {
-                return None;
             }
             let mut key = DEFAULT_KEY;
             let last = key.last_mut()?;

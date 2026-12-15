@@ -11,7 +11,7 @@ This is the single source of truth for what tethermesh puts on and takes off the
 
 Clean-room. Sources are the upstream `.proto` files, which are the wire contract and are treated as ABI documentation, plus the published protocol documentation. No implementation is read or copied from firmware, mobile apps or clients.
 
-**Pinned source:** `meshtastic/protobufs` @ `84bfb0fdb3b853ea18abc4535497fa41a1b09546` (short `84bfb0fd`, 2026-08-11). Record this in `docs/DEPS.md` at every milestone; **the wire format moves**, and a result that cannot name the schema version it was derived against is not a result.
+**Pinned source:** `meshtastic/protobufs` @ `62b09edf40711fd7bd17804b2fa62ba327fcea60` (short `62b09edf`, tag `v2.8.3`, 2026-11-17), re-pinned on 2026-12-15 from `84bfb0fd` (2026-08-11). Nothing this document relies on was removed or renumbered between the two; `docs/DEPS.md` lists what was added. Record this in `docs/DEPS.md` at every milestone; **the wire format moves**, and a result that cannot name the schema version it was derived against is not a result.
 
 Every fact below is tagged with where it came from. Facts that could not be established are listed as UNVERIFIED rather than assumed. Secondary sources asserted several of them confidently and at least four turned out wrong or stale, which is the whole reason this document exists.
 
@@ -63,7 +63,7 @@ Documented semantics worth carrying verbatim:
 
 `channel_num`(1, deprecated) · `psk`(2 bytes) · `name`(3 string) · `id`(4 fixed32) · `uplink_enabled`(5) · `downlink_enabled`(6) · `module_settings`(7). `Channel.Role` = DISABLED 0 / PRIMARY 1 / SECONDARY 2, where PRIMARY sets the radio frequency and SECONDARY affects only crypto.
 
-**PSK encoding — confirmed:** 0 bytes = no crypto; 16 bytes = AES-128; 32 bytes = AES-256; 1 byte is shorthand where `0` = no crypto, `1` = the default channel key, and `2..10` = that key with 1..9 added to the **last byte** ("simple1".."simple10").
+**PSK encoding — confirmed:** 0 bytes = no crypto; 16 bytes = AES-128; 32 bytes = AES-256; 1 byte is shorthand where `0` = no crypto, `1` = the default channel key, and `2..255` = that key with `n - 1` added to the **last byte**. **Corrected 2026-12-15:** this line said `2..10` ("simple1".."simple10"), which is only the range client apps name. The published encryption reference says 2 through 255, and both pinned oracles, set to indexes 10, 11, 32 and 255, encrypted under exactly the default key plus `n - 1` (`tests/captures/psk_index.json`).
 
 Default channel key: `d4 f1 bb 3a 20 29 07 59 f0 bc ff ab cf 4e 69 01`.
 
@@ -97,7 +97,7 @@ Third-party 64–127: SERIAL 64, STORE_FORWARD 65, RANGE_TEST 66, TELEMETRY 67, 
 
 **Node-density scaling is built in:** above 40 online nodes, telemetry/position/ancillary intervals scale as `Interval × (1 + (OnlineNodes − 40) × 0.075)`.
 
-**XEdDSA packet signing is being added in firmware 2.8.x.** It reuses each node's existing X25519 keypair to produce Ed25519-style signatures, so no second keypair is needed; signatures are **64 bytes**; a `HAS_XEDDSA_SIGNED` bit is set on NodeInfoLite once a node has signed a User message, surfacing as `has_xeddsa_signed` on NodeInfo, and verified packets display a shield icon.
+**XEdDSA packet signing arrived in firmware 2.8.x**, and § FIRMWARE 2.8.3 below records it as measured. It reuses each node's existing X25519 keypair to produce Ed25519-style signatures, so no second keypair is needed; signatures are **64 bytes**; a `HAS_XEDDSA_SIGNED` bit is set on NodeInfoLite once a node has signed a User message, surfacing as `has_xeddsa_signed` on NodeInfo, and verified packets display a shield icon.
 
 ---
 
@@ -586,29 +586,131 @@ acknowledgement section above.
 
 ---
 
-## ANNOUNCED — upstream 2.8, NOT YET MEASURABLE
+## FIRMWARE 2.8.3 — MEASURED 2026-12-15, FROM THE ORACLE AND THE PUBLISHED REFERENCE
 
-**Provenance: upstream's own 2.8 punchlist and published documentation, read 2026-08-20.** This section is neither verified nor unverified in this document's usual sense, because it is not a claim about what is on the air today — it is **what upstream says it will change**, recorded because the pinned oracle predates all of it. Nothing below is measured and none of it is implemented. Ranked by what it costs this implementation.
+**This replaces the section that recorded what upstream announced for 2.8.** Every announced item is now either measured, found not to have shipped, or left open with what would settle it. Sources: the `.proto` at `62b09edf` (v2.8.3), the published [encryption technical reference](https://meshtastic.org/docs/development/reference/encryption-technical/) and [encryption limitations](https://meshtastic.org/docs/about/overview/encryption/limitations/) pages read on 2026-12-15, and the 2.8.3.65961e2-alpha oracle (`docs/DEPS.md`), with 2.7.26 run beside it as the control in every experiment. Each experiment ran in a private network namespace whose only interface is loopback, so nothing reached a radio. The harnesses live in `../meshtastic-oracle/`.
 
-**1. Pre-hop drop — an acceptance-rule change.** Upstream will block packets with a missing or invalid `hop_start`. Frames from here must carry a valid one or a 2.8 node **drops them without comment**. This turns a defect class this repository has already had into a *delivery* failure rather than a correctness one: the hop-field transposition recorded above passed 102 host tests, 24 ABI tests and every proof, and was caught only by capturing a relayed frame. Under 2.8's rule the same bug means total loss of delivery to updated nodes. **The relayed-frame fixture is the regression test and should be re-run first.**
+**The boundary these results were measured at is UDP, not the air.** Over UDP a `MeshPacket` is protobuf and `hop_limit`/`hop_start` are ordinary fields; on air they are three-bit header fields. Where that difference matters it is said below, and **every on-air consequence is a hardware measurement still owed**, listed at the end of this section.
 
-**2. `longname` becomes `mediumname`.** Upstream's XEdDSA signing reuses each node's existing X25519 keypair to produce Ed25519 signatures — 64 bytes, against a 256-byte packet. Those bytes come out of the node's name field. **That is a packet-format change to a field this library already decodes**; the `User` message and the NodeInfo path are affected whether or not a signature is ever verified here.
+### Packet signatures — VERIFIED
 
-**3. The default preset may move off LongFast** to US 500 kHz LongTurbo, with `TinyFast` and `TinySlow` queued as new presets. The table above records LongTurbo at 908.750 MHz, so a shipped-default move means stock nodes **arrive on a different carrier** — indistinguishable, from the receiving end, from a dead radio. New presets add rows and shift nothing already measured.
+**The signed bytes**, stated in the published reference and confirmed by every signature a stock 2.8.3 node made:
 
-**4. Amateur-band operation (`HamParam`) forces plaintext to stay possible.** Amateur allocations generally prohibit encryption and require station identification. **Any assumption that every frame is encrypted therefore has an exception it must handle** — a uniform receive path, fixed-bucket padding, or replay handling that exists only inside the AEAD envelope. Better known before the assumption hardens than after.
+```
+version(1) = 0x01 | from(4) | id(4) | to(4) | portnum(4) | request_id(4)
+                  | reply_id(4) | emoji(4) | bitfield(4) | flags(1) | payload(N)
+flags: bit 0 want_response, bit 1 bitfield present
+```
 
-**5. New regions** — `EU868_N`, `EU866`, `ITU1/2/3_2M`, `ITU2_125CM`, `ITU1/2/3_70CM`. This document records `RegionCode` at 38 values; these extend it. Cheap to absorb, cheap to measure.
+The reference does not give the byte order; the captures settle it as **little-endian**. All five signatures in `tests/captures/xeddsa_2_8_3.json` verify under this layout with an independent Ed25519 verifier after XEdDSA's key conversion, and under none of the roughly 140,000 alternative layouts, hash pre-processings, key forms and signature byte orders tried before the reference was found. `code/protocol/packet_signature.rs` implements it; its tests pass on the captures and fail when any covered field is changed, while changing `dest` or `source` (not covered) leaves the signature valid.
 
-**6. Bespoke hops** — hop limits become adaptive from a mesh-size estimate, against the fixed expectation the routing module implements today.
+**What is covered, and what is not.** Channel, hop fields, `next_hop` and `relay_node` are not signed, so a relayed copy verifies exactly as the original: the capture holds the boot NodeInfo heard twice, at hop limit 3 and 2, and both verify. The signature lives inside the encrypted `Data`, as field 10, 64 bytes, 66 encoded.
 
-**7. `NODE_STATUS` (portnum 36)** is already in the pinned enum with no recorded semantics; a status message type is queued to give it some.
+**Key and node number.** The verifying key is the node's X25519 public key, converted to Edwards form with sign bit 0 (`y = (u − 1)/(u + 1)`). **A node's number is the CRC-32 of its 32-byte public key** (IEEE polynomial, reflected, initial and final value all ones); both oracle nodes match it.
 
-Post-2.8, listed for shape only: BLE meshing, extended environment and air-quality telemetry, zero-hop MQTT downlinking. Only the telemetry fields are a wire change to what is implemented here.
+**Acceptance rules**, from the reference and not yet observed from the receiving side: with a stored key, a signature that fails is dropped under every policy; a field neither empty nor 64 bytes is dropped; with no stored key, a signed NodeInfo is accepted as first contact only if the key's CRC-32 equals the sender's number and the signature verifies under it; a node that has once signed is thereafter refused unsigned NodeInfo. `packet_signature_policy` (`SecurityConfig` field 9, already present in the previous pin) decides unsigned packets: COMPATIBLE accepts, BALANCED drops an unsigned broadcast from a known signer when it would have fitted a signature, STRICT drops every unsigned packet not encrypted as a direct message. Direct messages are never signed, because their key already authenticates them; neither are traceroutes. A packet too large to carry the 66 bytes inside one frame is sent unsigned.
 
-**When a 2.8.x release becomes pinnable the job is a re-measurement pass, not one feature:** re-run the relayed-frame fixture first, re-derive the preset table if the default moved, sweep the new regions, then look at XEdDSA and at what `longname → mediumname` does to the `User` decode.
+**Observed but not yet established:** every captured signature had `bitfield` present and `want_response` clear, so the two flag bits and the four zero bytes for an absent `bitfield` follow the reference and have not been seen on the wire. Receiving-side behaviour (dropping a bad signature, refusing unsigned NodeInfo from a known signer, the first-contact CRC rule) has been read, not observed.
 
-Sources: the [2.8 punchlist](https://github.com/meshtastic/firmware/issues/10462), the [encryption technical reference](https://meshtastic.org/docs/development/reference/encryption-technical/), and [encryption limitations](https://meshtastic.org/docs/about/overview/encryption/limitations/).
+### The pre-hop drop — VERIFIED at the UDP boundary
+
+**2.8.3 silently drops a packet whose hop fields are missing or inconsistent; 2.7.26 accepted every one.** Text packets from a node that does not exist were injected onto each build's multicast group, and the node's API client and the multicast group were watched for delivery and relay (`tests/captures/hop_acceptance_2_8_3.json`):
+
+| injected (`hop_limit`/`hop_start`) | 2.7.26 | 2.8.3 |
+|---|---|---|
+| 3/3, 2/3, 7/7 *(control)* | delivered, relayed | delivered, relayed |
+| 3/absent | delivered, relayed | **dropped** |
+| absent/absent | delivered | **dropped** |
+| 3/2 (limit above start) | delivered, relayed | **dropped** |
+| 3/8 (start beyond three bits) | delivered, relayed | **dropped** |
+
+Seven points are consistent with "accept when `1 ≤ hop_start ≤ 7` and `hop_limit ≤ hop_start`", and that is an inference, not a rule anyone has published. A relay by 2.8.3 decrements `hop_limit` and keeps `hop_start`, as 2.7.26 does.
+
+**What it means for frames from here.** Every originating path in `code/c-api` sets `hop_start = hop_limit`, so ordinary frames fall in the accepted class. A caller that originates with `hop_limit = 0` produces 0/0, which 2.8.3 dropped at this boundary. Whether a zero-hop frame survives on air is the first bench item below.
+
+**A trap the experiment fell into, recorded because the next one will too.** 2.8.3 joins multicast group **239.0.0.69**, and its log says so (`UDP Listening on IP: 239.0.0.69:4403`). 2.7.26 used 224.0.0.69, as recorded elsewhere in this document. The first run sent to the old group, the valid control was not delivered, and so no row of that run was kept. A listener bound to the port on every address hears both groups, which is why the signature capture worked before the difference was noticed.
+
+### `longname → mediumname` — what shipped is a length cap, not a new field
+
+**There is no new field.** `User` is unchanged at v2.8.3: `long_name` is still field 2, and no `medium_name` exists. What changed is length: **2.8.3 cuts `long_name` to 24 bytes.** Set to 39 bytes over the API, it stored and broadcast 24; a NodeInfo received from another node with a 39-byte name was **accepted** and stored as its first 24 bytes. 2.7.26 kept all 39 in all three cases. So a longer name from here is shortened, not dropped. The 24 was measured with an ASCII name; whether the cut can split a multi-byte UTF-8 character was not tested.
+
+### PSK indexes — CORRECTED
+
+**A one-byte PSK of 2 to 255, not 2 to 10, selects the default key with `n − 1` added to its last byte.** The published reference says so. Both builds were set to indexes 1, 2, 10, 11, 32 and 255, and each time the captured ciphertext decrypted under exactly that key and the header carried the matching channel hash (`tests/captures/psk_index.json`). This is not a 2.8 change, because 2.7.26 behaves identically. **It was a defect here**: `expand_psk` and `tm_key_from_index` refused indexes above 10, so this library could not join a channel a stock node joins. Both now accept every non-zero index, and the PSK paragraph near the top of this document is corrected.
+
+### Authenticated channels (`use_aead`) — VERIFIED, NOT IMPLEMENTED
+
+`ChannelSettings.use_aead` (field 8, new in this pin, experimental and off by default) switches a channel from AES-CTR to **AES-CCM under the same key**. A 2.8.3 node on the default key was captured with it set, and the packet opens under:
+
+```
+nonce (13 B)  packet_id (u64 LE) || from (u32 LE) || 0x00     — the first 13 bytes of the CTR block
+aad   (8 B)   from (u32 LE) || to (u32 LE)
+tag           12 bytes, after the ciphertext
+channel hash  the usual hash XOR 0xAE  (0x08 → 0xA6 on the default channel)
+```
+
+The reference states the 12-byte tag, the AAD, the `0xAE` and "the same nonce as AES-CTR"; the capture settles that the CCM nonce is the first 13 bytes of that 16-byte block. Captured datagram: `0da26b521315ffffffff18a6012a1df47d2bad7b852c278714f2e1dc29a2efabdfca3e9c09407fc72d75d9d135d9cd153258649801a201`. **This library does not implement it**: its CCM takes AES-256 keys for direct messages, and a channel needs AES-128. A receiver without the setting cannot match the hash and relays the packet as opaque, which is what this library already does.
+
+### `Routing.ack_proof` — DOCUMENTED, NOT MEASURED
+
+New field 4 of `Routing`: the first 8 bytes of `HMAC-SHA256(shared_key, "ack" | LE32(from) | LE32(to) | LE32(request_id) | Routing-without-ack_proof)`, `shared_key` being the direct-message key. Defined in the `.proto` and the reference. Not observed, and not produced here: an acknowledgement from this library carries no proof. **Whether 2.8.3 still accepts an unproven acknowledgement is unmeasured**; it reports the result to its client as `MeshPacket.ack_proof_status`, which suggests it does, but a suggestion is not a measurement.
+
+### Default preset, presets and regions — MEASURED
+
+**The default did not move off LongFast.** A fresh 2.8.3 node boots `region=UNSET, name=LongFast`, and the US control returns 906.875 MHz on 104 × 250 kHz, as on 2.7.26. **The slot time did change: 2.8.3 reports 44 ms where 2.7.26 reported 28 ms** on the same preset. The contention-window measurements above were quantised to 28 ms on real hardware running 2.7-era firmware. A 2.8.3 node's window is therefore counted in a different quantum, and the window size in slots is unmeasured for it.
+
+**Presets in US**, each applied with region US on both builds (`tests/captures/region_preset_sweep.json`, which also holds the region rows below). Carriers did not move for any preset valid on both, and slot times grew on all of them but one:
+
+| preset (value) | carrier MHz | slots × BW | slot time 2.7.26 → 2.8.3 | preamble |
+|---|---|---|---|---|
+| LongFast (0) | 906.875 | 104 × 250 kHz | 28 → **44** ms | 131 ms |
+| LongSlow (1) | 905.312 | 208 × 125 kHz | 89 → **155** ms | 524 ms |
+| MediumSlow (3) | 914.875 | 104 × 250 kHz | 17 → **26** ms | 65 ms |
+| MediumFast (4) | 913.125 | 104 × 250 kHz | 12 → **16** ms | 32 ms |
+| ShortSlow (5) | 920.625 | 104 × 250 kHz | 10 → **12** ms | 16 ms |
+| ShortFast (6) | 918.875 | 104 × 250 kHz | 8 → **9** ms | 8 ms |
+| LongModerate (7) | 902.688 | 208 × 125 kHz | 48 → **81** ms | 262 ms |
+| ShortTurbo (8) | 926.750 | 52 × 500 kHz | 8 → 8 ms | 4 ms |
+| LongTurbo (9) | 908.750 | 52 × 500 kHz | 17 → **26** ms | 65 ms |
+| **MediumTurbo (16)** | **925.250** (2.8.3 only) | 52 × 500 kHz | — → 12 ms | 16 ms |
+
+**MediumTurbo is usable in US on 2.8.3 and was not on 2.7.26**, which labelled it `Invalid` and stayed on LongFast's parameters. By the preamble method used for the table above, 16 ms over 16 symbols at 500 kHz is 2⁹, so it is **SF9 on 500 kHz**, a derivation and not a capture. **The rest of the presets invalid in US are refused differently now:** 2.7.26 applied the region and labelled the preset `Invalid` at 917.125 MHz; 2.8.3 refuses the whole LoRa config, logs nothing, and stays on UNSET. That covers VeryLongSlow (2), LiteFast and LiteSlow (10, 11), NarrowFast and NarrowSlow (12, 13), TinyFast and TinySlow (14, 15), and the undefined 17. A configuration tool that sets region and preset together can therefore leave a 2.8.3 node with **neither**.
+
+**Why the slot time matters here.** `code/protocol/routing.rs` counts its contention window in slots, sized from relays timed on 2.7-era hardware, and leaves a slot's duration to the caller's radio layer. A caller that keeps 2.7.26's 28 ms at LongFast waits less than a 2.8.3 node does for the same slot count, so this node would tend to win relay races it used to lose. That is a timing difference, not a wire incompatibility; whether 2.8.3 also changed the window's size in slots needs the timed relay capture already listed as open in item 7.
+
+**Regions.** All forty values were applied to both builds at LongFast. Regions 1–12, 16–18, 21 and 24–26 give identical answers on both. The differences:
+
+| region | 2.7.26 | 2.8.3 |
+|---|---|---|
+| 13 `LORA_24` | 2404.46875 MHz, 102 × 812.5 kHz | refused: "No 2.4 GHz radio support" (the simulator's radio) |
+| 15 `UA_868` | 868.375 MHz, 2 slots | refused: "Region code 15 is not recognized" |
+| 14 `UA_433`, 19 `PH_433`, 22 `ANZ_433`, 23 `KZ_433` | 6 slots | **7 slots**, same carrier as before |
+| 20 `PH_868` | 868.125 MHz, 5 slots | **869.375 MHz, 6 slots** |
+| 27, 28, 33–37 (`ITU*`) | falls back to UNSET ("Wanted region 27, using UNSET") | refused: "requires licensed mode" |
+| 30 `EU_874`, 31 `EU_917`, 38–40 | falls back to UNSET | refused: "not recognized" |
+| 29 `EU_866`, 32 `EU_N_868` | falls back to UNSET | nothing logged after the change; reason not established |
+
+**UNSET itself moved.** Both builds land on UNSET after a refusal, but 2.7.26's UNSET sits in US slot 19 at 906.875 MHz and 2.8.3's in slot 0 at 902.125 MHz. A node with no region is not meant to transmit, so this matters only to someone listening for one.
+
+**The slot count now rounds where it truncated.** Every changed count is a band whose width is not a whole multiple of 250 kHz, and 2.8.3's count is the rounded quotient: 1.7 MHz gives 7 where it gave 6, and 1.4 MHz gives 6 where it gave 5. In `PH_868` that moves the carrier, and the new sixth slot's upper edge, 869.5 MHz, lies 100 kHz beyond the region's 869.4 MHz edge. This is an observation of the simulator's arithmetic. **No 2.8.3 node has been heard on PH_868.** This library computes no frequency slots itself, so nothing here changes; a consumer that does must choose a firmware generation.
+
+**`LORA_24` could not be re-measured on 2.8.3**, because the simulator now checks the radio's band before applying a region. The 2.4 GHz table above stands as the 2.7.26 measurement it always was.
+
+### Amateur-band operation — DOCUMENTED
+
+The reference says a node in licensed mode sends unencrypted and signs every packet that fits. Unencrypted is a PSK of length zero or index 0, which `expand_psk` already returns as `Psk::None`, so a plaintext frame has a path through this library. Whether licensed mode also signs packets a normal node would not, such as direct messages, has not been observed.
+
+### Still announced, still not measured
+
+- **Bespoke hops**, hop limits adaptive from a mesh-size estimate: nothing in the v2.8.3 schema carries it, so it is invisible to this library unless it changes what `hop_limit` a stock node originates with. Not observed.
+- **`NODE_STATUS_APP = 36`** is unchanged between the pins, still described as "an extra string of status for a node", and has no recorded payload layout. `PAGING_APP = 38` is new, carrying a `PagingPacket`. Neither is decoded here; both pass through a relay untouched like any port this library does not interpret.
+
+### Owed to a hardware bench — what only the air can answer
+
+1. **The pre-hop drop on air.** Send from a tethermesh node to a 2.8.3 node with `hop_start = hop_limit` at 3 (the control), then at 0/0. Over UDP 0/0 was dropped; on air a zero-hop frame is legitimate, and only a capture says which rule wins.
+2. **A signed broadcast from tethermesh, verified by a 2.8.3 node.** The host shows an independent verifier accepts signatures made here; the bench shows a stock node does, and that it marks the sender a signer.
+3. **The 24-byte long name** as a stock 2.8.3 node displays a tethermesh node's 39-byte name, to confirm the cut on air matches the cut over UDP.
+4. **Slot time on hardware.** 44 ms is what the 2.8.3 simulator reports; the contention window on a real 2.8.3 node is unmeasured.
 
 ## Corrections this phase forces
 

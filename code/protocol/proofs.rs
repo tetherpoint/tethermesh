@@ -52,6 +52,8 @@ use crate::routing::{should_relay, ContentionWindow, Observed, Relay, Role, Supp
 use crate::frame;
 use crate::header::{Header, HEADER_LEN};
 use crate::protobuf::Reader;
+use crate::packet_signature::{shape, Shape};
+use crate::xeddsa::{double_add_bit, Q, SIGNATURE_LEN};
 
 /// Decoding a header must not panic for **any** sixteen bytes.
 #[kani::proof]
@@ -392,4 +394,80 @@ fn an_acknowledged_entry_is_never_retransmitted() {
     // Total at any time, including one before the entry was tracked.
     let t: u64 = kani::any();
     let _ = ob.reap(t);
+}
+
+/// One step of scalar reduction modulo the group order `q` keeps the value
+/// below `q` and congruent to `2r + bit`, for every reduced `r`.
+///
+/// [`crate::xeddsa`] reduces every hash and scalar by repeating this step, so
+/// this is the property its arithmetic modulo `q` rests on. The harness does
+/// not judge the result with the crate's own comparison, which would let one
+/// error excuse itself: `below_q` and the five-limb sums are written here,
+/// independently.
+#[kani::proof]
+fn scalar_reduction_step_stays_reduced() {
+    fn below_q(v: &[u64; 4]) -> bool {
+        for i in (0..4usize).rev() {
+            let (a, b) = (v.get(i).copied().unwrap_or(0), Q.get(i).copied().unwrap_or(0));
+            if a != b {
+                return a < b;
+            }
+        }
+        false
+    }
+    // Five-limb value of `a + b`, or of `a` alone when `b` is `None`.
+    fn wide(a: &[u64; 4], b: Option<&[u64; 4]>) -> [u64; 5] {
+        let mut out = [0u64; 5];
+        let mut carry = 0u64;
+        for (i, o) in out.iter_mut().take(4).enumerate() {
+            let x = a.get(i).copied().unwrap_or(0);
+            let y = b.and_then(|b| b.get(i).copied()).unwrap_or(0);
+            let (s, c1) = x.overflowing_add(y);
+            let (s, c2) = s.overflowing_add(carry);
+            *o = s;
+            carry = u64::from(c1).wrapping_add(u64::from(c2));
+        }
+        if let Some(top) = out.get_mut(4) {
+            *top = carry;
+        }
+        out
+    }
+
+    let r: [u64; 4] = kani::any();
+    let bit: u64 = kani::any();
+    kani::assume(bit <= 1);
+    kani::assume(below_q(&r));
+
+    let out = double_add_bit(&r, bit);
+    assert!(below_q(&out), "a reduction step left the reduced range");
+
+    // 2r + bit, computed as r + r + bit in five limbs.
+    let twice = wide(&r, Some(&r));
+    let mut target = twice;
+    if let Some(low) = target.get_mut(0) {
+        *low |= bit; // the low bit of 2r is zero, so OR is addition
+    }
+    let as_is = wide(&out, None);
+    let plus_q = wide(&out, Some(&Q));
+    assert!(as_is == target || plus_q == target, "a reduction step changed the residue");
+}
+
+/// A signature field that is neither empty nor 64 bytes is classified as
+/// malformed, for every length up to a whole frame, and a 64-byte one is the
+/// only candidate. [`crate::packet_signature::check`] acts on this
+/// classification before any curve arithmetic, so a hostile length is settled
+/// by a length check alone. The harness proves the classification rather than
+/// calling `check`, whose verification branch the model checker would have to
+/// encode in full even though no wrong length can reach it.
+#[kani::proof]
+fn a_signature_of_any_wrong_length_is_malformed() {
+    let buf: [u8; 255] = [0u8; 255];
+    let len: usize = kani::any();
+    kani::assume(len <= 255);
+    let Some(field) = buf.get(..len) else { return };
+    match shape(field) {
+        Shape::Absent => assert!(len == 0),
+        Shape::Candidate(_) => assert!(len == SIGNATURE_LEN),
+        Shape::Malformed => assert!(len != 0 && len != SIGNATURE_LEN),
+    }
 }

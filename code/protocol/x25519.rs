@@ -77,42 +77,42 @@ use fiat_crypto::curve25519_64 as f;
 /// encodes the bounds its proof relies on: multiplication consumes loose
 /// operands and produces tight ones, addition the reverse. Following it is
 /// not bureaucracy — it is how the verified preconditions are respected.
-type Tight = f::fiat_25519_tight_field_element;
-type Loose = f::fiat_25519_loose_field_element;
+pub(crate) type Tight = f::fiat_25519_tight_field_element;
+pub(crate) type Loose = f::fiat_25519_loose_field_element;
 
-const fn tight_zero() -> Tight {
+pub(crate) const fn tight_zero() -> Tight {
     f::fiat_25519_tight_field_element([0, 0, 0, 0, 0])
 }
 
-const fn tight_one() -> Tight {
+pub(crate) const fn tight_one() -> Tight {
     f::fiat_25519_tight_field_element([1, 0, 0, 0, 0])
 }
 
-fn relax(a: &Tight) -> Loose {
+pub(crate) fn relax(a: &Tight) -> Loose {
     let mut o = f::fiat_25519_loose_field_element([0; 5]);
     f::fiat_25519_relax(&mut o, a);
     o
 }
 
-fn add(a: &Tight, b: &Tight) -> Loose {
+pub(crate) fn add(a: &Tight, b: &Tight) -> Loose {
     let mut o = f::fiat_25519_loose_field_element([0; 5]);
     f::fiat_25519_add(&mut o, a, b);
     o
 }
 
-fn sub(a: &Tight, b: &Tight) -> Loose {
+pub(crate) fn sub(a: &Tight, b: &Tight) -> Loose {
     let mut o = f::fiat_25519_loose_field_element([0; 5]);
     f::fiat_25519_sub(&mut o, a, b);
     o
 }
 
-fn mul(a: &Loose, b: &Loose) -> Tight {
+pub(crate) fn mul(a: &Loose, b: &Loose) -> Tight {
     let mut o = tight_zero();
     f::fiat_25519_carry_mul(&mut o, a, b);
     o
 }
 
-fn sq(a: &Loose) -> Tight {
+pub(crate) fn sq(a: &Loose) -> Tight {
     let mut o = tight_zero();
     f::fiat_25519_carry_square(&mut o, a);
     o
@@ -124,16 +124,16 @@ fn mul121666(a: &Loose) -> Tight {
     o
 }
 
-fn sq_t(a: &Tight) -> Tight {
+pub(crate) fn sq_t(a: &Tight) -> Tight {
     sq(&relax(a))
 }
 
-fn mul_t(a: &Tight, b: &Tight) -> Tight {
+pub(crate) fn mul_t(a: &Tight, b: &Tight) -> Tight {
     mul(&relax(a), &relax(b))
 }
 
 /// Constant-time conditional swap, via fiat's `selectznz`.
-fn cswap(swap: u64, a: &mut Tight, b: &mut Tight) {
+pub(crate) fn cswap(swap: u64, a: &mut Tight, b: &mut Tight) {
     let c = if swap == 0 { 0u8 } else { 1u8 };
     let (x, y) = (a.0, b.0);
     let mut na = [0u64; 5];
@@ -148,7 +148,7 @@ fn cswap(swap: u64, a: &mut Tight, b: &mut Tight) {
 ///
 /// A fixed addition chain: the exponent is public, so the work is identical
 /// whatever is being inverted.
-fn invert(a: &Tight) -> Tight {
+pub(crate) fn invert(a: &Tight) -> Tight {
     let z2 = sq_t(a);
     let z8 = sq_t(&sq_t(&z2));
     let z9 = mul_t(&z8, a);
@@ -205,7 +205,7 @@ fn invert(a: &Tight) -> Tight {
     mul_t(&t, &z11)
 }
 
-fn from_bytes(b: &[u8; KEY_LEN]) -> Tight {
+pub(crate) fn from_bytes(b: &[u8; KEY_LEN]) -> Tight {
     let mut o = tight_zero();
     // The top bit is masked off before decoding, as RFC 7748 requires.
     let mut m = *b;
@@ -216,7 +216,7 @@ fn from_bytes(b: &[u8; KEY_LEN]) -> Tight {
     o
 }
 
-fn to_bytes(a: &Tight) -> [u8; KEY_LEN] {
+pub(crate) fn to_bytes(a: &Tight) -> [u8; KEY_LEN] {
     let mut o = [0u8; KEY_LEN];
     f::fiat_25519_to_bytes(&mut o, a);
     o

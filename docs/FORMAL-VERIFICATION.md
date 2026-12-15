@@ -54,6 +54,8 @@ proof that does not terminate proves nothing.
 | `should_relay_never_relays_a_frame_addressed_to_us` | a frame addressed to this node is refused with `AddressedToUs` over every hop limit, SNR, history state, role, airtime and time; found on hardware 2026-09-27 as a destination rebroadcasting its own direct messages |
 | `retransmission_never_exceeds_the_configured_ceiling` | the outbox never hands out more transmissions than the policy allows, counting the caller's own first send — over arbitrary times, including clocks that run backwards |
 | `an_acknowledged_entry_is_never_retransmitted` | an acknowledgement retires only the entry its id names, and nothing is retransmitted afterwards; `acknowledge` and `reap` are total |
+| `scalar_reduction_step_stays_reduced` | from every reduced scalar and either bit, one step of reduction modulo the group order stays below the order and congruent to `2r + bit`; judged by a comparison and five-limb sums written in the harness, not by the crate's own comparison. Every XEdDSA scalar is reduced by repeating this step; the loop around it is not proven |
+| `a_signature_of_any_wrong_length_is_malformed` | every signature-field length up to a whole frame is classified exactly: empty is unsigned, 64 is the only candidate, anything else is malformed, so a hostile length is settled before any curve arithmetic. It proves the classifier rather than `check`, because a model checker must encode the whole verification branch of `check` even though no wrong length reaches it, and that did not finish in 25 minutes |
 
 ### `code/groups` — the extension bundle
 
@@ -92,7 +94,7 @@ by whoever writes them. That is the difference these rows buy.
 | `classify_ack_is_total_on_arbitrary_bytes` | no payload panics it — attacker-reachable, because channel decryption authenticates nothing and turns any bytes into some other bytes |
 | `tm_header_peek_refuses_every_short_frame_and_reads_every_full_one` | every length below a header is refused and every full one decodes, proven across the boundary rather than at the two points a test would pick |
 | `tm_pki_decrypt_refuses_every_frame_too_short_to_hold_one` | every frame below `header(16) + tag(8) + extra_nonce(4)` is refused, never read past |
-| `tm_key_from_index_accepts_exactly_the_defined_range` | exactly `1..=10`, and `0` — which means "no crypto" on the wire — never silently yields a key |
+| `tm_key_from_index_accepts_exactly_the_defined_range` | exactly `1..=255`, each index adding `index - 1` to the default key's last byte and nothing else, and `0` — which means "no crypto" on the wire — never silently yields a key. It said `1..=10` until 2026-12-15, when two stock builds were observed using 11 to 255 (`tests/captures/psk_index.json`): the proof was correct about a range that was wrong |
 | `the_private_use_boundary_is_exactly_256` | `PRIVATE_APP` is a line, and a line checked at samples is checked nowhere in particular — this covers every `u32`, so no portnum upstream defines can ever be claimed by an extension. Proven on the helper rather than on `tm_extension_encode`, because putting protobuf encoding and AES-CTR under a model checker cost more than fifteen minutes and bought nothing; the tests carry the other half, that the encoder consults it |
 | `tm_data_decode_is_total_on_arbitrary_bytes` | no payload panics the decoder a consumer calls on anything that decrypted |
 
@@ -151,8 +153,11 @@ value computed by an implementation that is not ours:
 - **AES-128 / AES-256** — FIPS-197 published vectors.
 - **SHA-256** — FIPS 180-4 vectors, and the derived key a stock node logged.
 - **AES-256-CCM** — vectors from an independent implementation.
-- **X25519** — RFC 7748 vectors, plus differential testing against
-  `x25519-dalek` across 512 random agreements per run.
+- **X25519** — RFC 7748 vectors, plus differential testing against `x25519-dalek` across 512 random agreements per run.
+- **SHA-512** — the FIPS 180-4 examples, and agreement with `sha2` at every length from 0 to 512 bytes, whole and in uneven pieces.
+- **Ed25519 verification** — the RFC 8032 §7.1 vectors, every single-bit corruption of one of them, rejection of `s + q`, and agreement with `ed25519-dalek` on 300 random signatures and corrupted copies of them.
+- **XEdDSA signing** — 200 random signatures made here, each accepted by `ed25519-dalek`'s strict verifier under the Edwards key XEdDSA's conversion gives. That is an independent verifier accepting our output, which is the check signing can have without a reference signer.
+- **Packet signatures** — every signature a stock 2.8.3 node made in `tests/captures/xeddsa_2_8_3.json` verifies, including a relayed copy, and stops verifying when any field the layout covers is changed.
 - **The whole frame path** — real traffic captured off the air, decoded and
   re-encoded byte for byte.
 
@@ -183,10 +188,9 @@ Stated plainly, because the gap is real:
   Curve25519, and Nordic documents extended side-channel countermeasures for
   Montgomery curve multiplication on some SoCs. `code/protocol/backend.rs`
   is the seam that lets an implementer take it.
-- **The ladder.** The field operations under it are proven; that the
-  Montgomery ladder composes them into the right group operation is supported
-  by RFC 7748 vectors and agreement with two independent implementations, not
-  by proof.
+- **The ladder.** The field operations under it are proven; that the Montgomery ladder composes them into the right group operation is supported by RFC 7748 vectors and agreement with two independent implementations, not by proof.
+- **The Edwards group law, point decoding and encoding, and both scalar multiplications in `xeddsa.rs`.** Same position as the ladder: built on proven field operations, checked against RFC 8032 and `ed25519-dalek`, not proven. Signing's base-point multiplication adds on every bit and selects with fiat's `selectznz`, and its scalar arithmetic reduces with masks; the constant-time caveat above applies to it unchanged.
+- **XEdDSA nonce derivation.** Signing derives its nonce as the specification says, from the private scalar, the message and 64 caller-supplied random bytes. No verifier can see whether it did, because any nonce yields a valid signature; what is checked is only that the signatures verify. A reference signer with fixed randomness would settle it, and none was available.
 
 ## Why the verified library was not used instead
 

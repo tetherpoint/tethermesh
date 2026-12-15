@@ -3,7 +3,7 @@
 
 # DEPS — what every result was obtained against
 
-**2026-08-15.**
+**2026-08-15; wire specification and oracle re-pinned to 2.8.3 on 2026-12-15.**
 
 A compatibility result that cannot name the version it was obtained against is not a result. The wire format moves, and so does the reference implementation. This file is the record; update it at every milestone.
 
@@ -14,13 +14,34 @@ It exists in the repository even though the artifacts and the tooling that fetch
 | what | value |
 |---|---|
 | source | `meshtastic/protobufs`, read as specification |
-| pinned commit | `84bfb0fdb3b853ea18abc4535497fa41a1b09546` (short `84bfb0fd`) |
-| commit date | 2026-08-11 |
-| verified | 2026-08-15, against the GitHub commit API |
+| pinned commit | `62b09edf40711fd7bd17804b2fa62ba327fcea60` (short `62b09edf`), tag `v2.8.3` |
+| commit date | 2026-11-17 |
+| verified | 2026-12-15, against the GitHub commit and tag APIs |
+| previous pin | `84bfb0fdb3b853ea18abc4535497fa41a1b09546` (2026-08-11), which every result dated before 2026-12-15 was obtained against |
 
 Read at that commit, never vendored, never run through a code generator. Field numbers and wire layouts are facts; the file is expression. See `README.md` § clean-room.
 
+**What moved between the two pins**, compared field by field and enum value by enum value across `mesh`, `portnums`, `config` and `channel` on 2026-12-15: **nothing was removed, renumbered or retyped**, so no field this crate decodes changed. Additions that reach the air: `PortNum.PAGING_APP = 38`, `Routing.ack_proof = 4` and `ChannelSettings.use_aead = 8`. Additions that stay between a node and its client: `MeshPacket.ack_proof_status = 23` and `slot_parity = 24`, `NodeInfo.heard_on_current_lora = 15`, `LoRaConfig.transparent_mode = 108`, `FEM_LNA_Mode.AUTO = 3`, `ClientNotification.type` with its enum, the `DisplayFrame`/`DisplayInfo`/`DisplayPalette` messages, three `DeviceMetadata` fields, and new `HardwareModel` and `FirmwareEdition` values. `Data.xeddsa_signature`, `SecurityConfig.packet_signature_policy` and its enum were **already in the previous pin**; what 2.8.3 adds is a build that uses them. `docs/WIRE_REFERENCE.md` § FIRMWARE 2.8.3 records what each means on the wire.
+
 ## Reference implementation (oracle)
+
+Two oracles are pinned. 2.8.3 is current; 2.7.26 stays beside it, because every result dated before 2026-12-15 names it and a re-pin must not orphan those.
+
+### 2.8.3 — current
+
+| what | value |
+|---|---|
+| artifact | `meshtastic/meshtasticd` container image |
+| tag | `2.8.3.65961e2-alpha` |
+| digest (manifest list) | `sha256:3cbc35d32a47e529bbd9eb7f7805aa292401d9d5fb4d23ef45fcb30af03cd052` |
+| digest (linux/amd64) | `sha256:053ab409cb01b53ece79667489c8a5ef42cb694ff3196b6320000e2962049900`, checked by `pull_image.py` with every layer |
+| firmware string reported at runtime | `S:B:37,2.8.3.65961e2,native,meshtastic/firmware` |
+| obtained | 2026-12-15 |
+| lives in | `../meshtastic-oracle/v2.8.3.65961e2/` — outside this repository, never tracked |
+
+**This is a prerelease, chosen deliberately.** GitHub marks firmware v2.8.3.65961e2 (2026-11-30) as a prerelease and the image tag carries `-alpha`. The owner chose it because it is the first build carrying packet signing, which a 2.7.26 oracle cannot exercise. The digest is what makes a prerelease citable: anyone can be pointed at exactly these bytes.
+
+### 2.7.26 — previous
 
 | what | value |
 |---|---|
@@ -35,7 +56,7 @@ Read at that commit, never vendored, never run through a code generator. Field n
 
 **Why 2.7.26 and not 2.8.0.** As measured on 2026-08-15, 2.8.0 exists only as `daily` and `GHA-2.8.0.<sha>` continuous builds; the newest tag corresponding to a non-prerelease firmware release is 2.7.26.54e0d8d (2026-06-24). A daily build is not a version anyone else can be pointed at.
 
-**Known coverage hole.** XEdDSA packet signing lands in firmware 2.8.x (`docs/WIRE_REFERENCE.md`). A 2.7.26 oracle cannot exercise it. Revisit when 2.8.0 releases.
+**The coverage hole this left is closed by the 2.8.3 pin above.** XEdDSA packet signing arrived in firmware 2.8.x and could not be exercised against 2.7.26.
 
 ## Pinned third-party source, in tree
 

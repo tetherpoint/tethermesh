@@ -3,6 +3,26 @@
 
 # The curve implementation: verified field arithmetic, our ladder
 
+## DECIDED 2026-12-15: the hand-written crypto is the reference, not the implementation
+
+**The owner's decision, for now: the hand-written primitives in this crate are test and reference code, not what an implementation should run.** That covers AES and CCM, X25519, SHA-256, SHA-512 and XEdDSA. Which provider implementations use instead is **deliberately left open** and will be decided later. The direction is aligning, not replacing. The stack reaches crypto through the `Crypto` trait in `code/protocol/backend.rs`, and that trait's shapes are to match a best-in-class third-party API (RustCrypto's `digest`, `signature` and `aead` traits, and dalek), so a vetted crate can be plugged in behind it. Until the provider decision, the hand-written code stays the default the release build and the C ABI ship, so no consumer breaks in the meantime.
+
+**Why no third-party crate was simply linked.** On 2026-12-15 every candidate was measured the way a consumer would ship it: `no_std`, `panic = "abort"`, linked for `thumbv8m.main-none-eabi` with `--gc-sections`, with one entry point each for SHA-512, verify and sign. What survived the link:
+
+| candidate | covers | `.text` | panic paths surviving the link | third-party audit |
+|---|---|---|---|---|
+| this crate (on `fiat-crypto`) | SHA-512, verify, XEdDSA sign | 12,790 B for all three | none | none; field arithmetic proven in Coq |
+| `sha2` 0.10.9 | SHA-512 | 10,794 B | 4 | none found |
+| `sha2` + `ed25519-dalek` 2.2.0 + `curve25519-dalek` 4.1.3 | all three | 33,530 B | 6 | Quarkslab 2019 (`curve25519-dalek` in depth, `ed25519-dalek` lightly) |
+| `salty` 0.3.0 | all three | 15,774 B | 5 | none; its README says "not audited" |
+| `hmac-sha512` 1.1.14 | SHA-512 | 11,020 B | 3 | none found |
+| `ed25519-compact` 2.6.1 | SHA-512, verify (no XEdDSA signing: it signs from a seed only) | 47,248 B for verify | 3 | none found |
+| `libcrux-sha2` + `libcrux-ed25519` | SHA-512, verify (seed signing only) | 59,572 B for verify | 3 | none commissioned; formally verified, with outside reports of bugs in verified code |
+
+None needs an allocator. Each surviving reference was traced to an object file of the candidate crate itself, not the harness. A deliberately out-of-range slice planted in the harness was seen to appear, so "none" is a measurement and not a blind spot. These are paths the linker keeps, not crashes anyone has demonstrated, but `gates/check_rust_rules.sh` refuses them, which is why no candidate could simply replace the code here. For AES, the audited RustCrypto work is NCC Group's 2020 review of `aes-gcm`; the `ccm` mode this protocol uses was not in its scope.
+
+**A limit of `gates/measure_panic_symbols.sh` that this exposed.** It compares a host staticlib's panic symbol names against an empty baseline, and it reported +0 for all three of `sha2`, the dalek stack and this crate. The dalek stack still keeps 6 panic paths after linking: the baseline already contains every panic name, so a dependency adding a path to one of them is invisible to that method. The +0 the section below records for `x25519-dalek` is that same method's figure and is weaker than it reads. The linked-image measurement above is the one that answers the question.
+
 **RESOLVED 2026-08-16.** The field arithmetic is now `fiat-crypto`'s —
 generated from Coq proofs by mit-plv, the same pipeline BoringSSL uses. The
 Montgomery ladder on top is ours. Everything below is the reasoning that led

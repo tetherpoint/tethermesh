@@ -85,8 +85,9 @@ impl Role {
 /// The SNR-scaled contention window.
 ///
 /// Slots are counted, not milliseconds: slot duration is a modem-parameter
-/// property (28 ms at LongFast, per `WIRE_REFERENCE.md`) and belongs to the
-/// caller's radio layer, not here.
+/// property and belongs to the caller's radio layer, not here. It is also a
+/// firmware-version property: at LongFast a 2.7.26 node reports 28 ms and a
+/// 2.8.3 node 44 ms (`WIRE_REFERENCE.md` § FIRMWARE 2.8.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentionWindow {
     /// Window at or below [`Self::snr_floor_quarter_db`], in slots.

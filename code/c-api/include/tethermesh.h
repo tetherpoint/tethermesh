@@ -50,7 +50,7 @@
  * --------------------------------------
  * Meshtastic's PSK field is polymorphic: 0 bytes means no crypto, 16 or 32
  * bytes is a key, and 1 byte is a shorthand INDEX where 1 names the default key
- * and 2..10 name it with 1..9 added to its last byte. A function taking
+ * and 2..255 name it with n - 1 added to its last byte. A function taking
  * (const uint8_t *, size_t) cannot tell them apart, and the failure is silent:
  * the first consumer written against this library passed the index {1} where
  * the expanded key was wanted and computed channel hash 0x0b instead of 0x08 --
@@ -382,8 +382,12 @@ int32_t tm_check_layout(size_t sizeof_rx,
                         size_t sizeof_header);
 
 /*
- Expand the 1-byte shorthand: `1` is the default key, `2..=10` add 1..9 to its
- last byte. `0` means no crypto and is rejected here rather than silently
+ Expand the 1-byte shorthand: `1` is the default key, `2..=255` add `n - 1` to
+ its last byte. Indexes above 10 were refused until 2026-12-15, though a stock
+ node accepts them; widening the accepted range changes no symbol or
+ signature, and every index that worked before yields the same key.
+
+ `0` means no crypto and is rejected here rather than silently
  producing a key, because a caller asking for a key when there is none is
  making a mistake worth surfacing.
  # Safety
