@@ -5,6 +5,8 @@
 
 ## DECIDED 2026-12-15: the hand-written crypto is the reference, not the implementation
 
+**And 2026-12-16: no provider is chosen, patched or gated here.** This repository is protocol source. It defines the `Crypto` trait and keeps the hand-written reference that the tests and published vectors check; picking a crypto library, patching it, and measuring it per chip, compiler and linker is the integrator's work and lives with the integrator. An all-Rust provider was built here on 2026-12-15 and 2026-12-16 and moved out on the owner's decision.
+
 **The owner's decision, for now: the hand-written primitives in this crate are test and reference code, not what an implementation should run.** That covers AES and CCM, X25519, SHA-256, SHA-512 and XEdDSA. Which provider implementations use instead is **deliberately left open** and will be decided later. The direction is aligning, not replacing. The stack reaches crypto through the `Crypto` trait in `code/protocol/backend.rs`, and that trait's shapes are the forms widely used libraries share — a whole digest, a keystream applied in place, an AEAD with a detached tag, verify and sign over one message — rather than any one library's API, so a vetted library or a hardware engine can be plugged in behind it whichever is chosen. Until the provider decision, the hand-written code stays the default the release build and the C ABI ship, so no consumer breaks in the meantime.
 
 **Why no third-party crate was simply linked.** On 2026-12-15 every candidate was measured the way a consumer would ship it: `no_std`, `panic = "abort"`, linked for `thumbv8m.main-none-eabi` with `--gc-sections`, with one entry point each for SHA-512, verify and sign. What survived the link:

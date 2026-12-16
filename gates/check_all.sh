@@ -114,6 +114,16 @@ head "scope (nothing about a consuming product)"
 # the rationale leaked even though the fact was in scope. Nothing caught it.
 "$ROOT/gates/check_scope.sh" || rc=1
 
+head "no compiled code tracked"
+# The repository is source only (owner, 2026-12-16): compiling for a target
+# to test it is fine, committing the output is not. .gitignore keeps these
+# out of `git add`; this catches `git add -f` and anything older.
+bins=$(git -C "$ROOT" ls-files | grep -iE '\.(a|o|rlib|so|dylib|lib|dll|exe|elf|bin|hex|uf2|wasm|map)$' || true)
+if [ -n "$bins" ]; then
+    printf '\033[31m[check] compiled output is tracked:\033[0m\n%s\n' "$bins" >&2
+    rc=1
+fi
+
 head "documentation matches the code"
 # Added after the 2026-08-16 audit, which found three documents asserting
 # things that had stopped being true -- including one arguing at length for a
