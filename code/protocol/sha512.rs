@@ -16,7 +16,7 @@
 //! independent implementation.
 
 /// Digest length.
-pub const DIGEST_LEN: usize = 64;
+pub const DIGEST_LEN: usize = crate::backend::SHA512_LEN;
 
 const BLOCK: usize = 128;
 

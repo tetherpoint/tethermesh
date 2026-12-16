@@ -309,6 +309,12 @@ fn both_providers_make_the_same_xeddsa_signature_and_accept_each_others() {
 struct Failing;
 
 impl Crypto for Failing {
+    fn x25519(&self, _: SecretKey<'_>, _: &[u8; 32]) -> Result<[u8; 32], Error> {
+        Err(Error::Hardware)
+    }
+    fn public_key(&self, _: SecretKey<'_>) -> Result<[u8; 32], Error> {
+        Err(Error::Hardware)
+    }
     fn sha256(&self, _: &[u8]) -> Result<[u8; 32], Error> {
         Err(Error::Hardware)
     }

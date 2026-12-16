@@ -2229,26 +2229,53 @@ fn x25519_agrees_with_a_formally_verified_implementation() {
 // can fail stay distinguishable.
 // ===========================================================================
 
-/// A backend that accelerates exactly one primitive. `backend.rs` claims this
-/// is "a short `impl` with one method"; this is that claim, compiled.
-struct OnlySha;
+/// A backend for a part that accelerates only SHA-256, forwarding every other
+/// primitive to the library its consumer chose: here, the reference. Since
+/// 2026-12-16 the trait has no defaults (this crate ships no crypto), so the
+/// forwarding is the consumer's, written out as below.
+macro_rules! sha256_only_backend {
+    ($name:ident, $body:expr) => {
+        struct $name;
 
-impl Backend for OnlySha {
-    fn sha256(&self, _data: &[u8]) -> Result<[u8; 32], BackendError> {
-        Ok([0xA5; 32])
-    }
+        impl Backend for $name {
+            fn sha256(&self, _data: &[u8]) -> Result<[u8; 32], BackendError> {
+                $body
+            }
+            fn x25519(&self, s: SecretKey<'_>, p: &[u8; 32]) -> Result<[u8; 32], BackendError> {
+                Software.x25519(s, p)
+            }
+            fn public_key(&self, s: SecretKey<'_>) -> Result<[u8; 32], BackendError> {
+                Software.public_key(s)
+            }
+            fn sha512(&self, d: &[u8]) -> Result<[u8; 64], BackendError> {
+                Software.sha512(d)
+            }
+            fn aes128_ctr_apply_keystream(&self, k: &[u8; 16], iv: &[u8; 16], b: &mut [u8]) -> Result<(), BackendError> {
+                Software.aes128_ctr_apply_keystream(k, iv, b)
+            }
+            fn aes256_ccm_encrypt_in_place_detached(&self, k: &[u8; 32], n: &[u8; 13], a: &[u8], b: &mut [u8], t: &mut [u8]) -> Result<(), BackendError> {
+                Software.aes256_ccm_encrypt_in_place_detached(k, n, a, b, t)
+            }
+            fn aes256_ccm_decrypt_in_place_detached(&self, k: &[u8; 32], n: &[u8; 13], a: &[u8], b: &mut [u8], t: &[u8]) -> Result<(), BackendError> {
+                Software.aes256_ccm_decrypt_in_place_detached(k, n, a, b, t)
+            }
+            fn xeddsa_verify(&self, p: &[u8; 32], m: &[u8], s: &[u8; 64]) -> Result<(), BackendError> {
+                Software.xeddsa_verify(p, m, s)
+            }
+            fn xeddsa_sign(&self, s: SecretKey<'_>, m: &[u8], r: &[u8; 64]) -> Result<[u8; 64], BackendError> {
+                Software.xeddsa_sign(s, m, r)
+            }
+        }
+    };
 }
 
-/// A backend whose silicon is unhappy. The old seam could not express this at
-/// all: `sha256` returned `[u8; 32]`, so a part that failed had to invent a
-/// digest or panic.
-struct Wedged;
+// A part that accelerates exactly one primitive.
+sha256_only_backend!(OnlySha, Ok([0xA5; 32]));
 
-impl Backend for Wedged {
-    fn sha256(&self, _data: &[u8]) -> Result<[u8; 32], BackendError> {
-        Err(BackendError::Hardware)
-    }
-}
+// A part whose silicon is unhappy. The old seam could not express this at
+// all: `sha256` returned `[u8; 32]`, so a part that failed had to invent a
+// digest or panic.
+sha256_only_backend!(Wedged, Err(BackendError::Hardware));
 
 #[test]
 fn the_software_backend_agrees_with_the_bare_function() {
@@ -2307,14 +2334,14 @@ fn a_small_order_peer_is_not_a_hardware_fault() {
 }
 
 #[test]
-fn overriding_one_primitive_leaves_the_others_alone() {
+fn a_backend_overriding_one_primitive_forwards_the_rest_unchanged() {
     let acc = OnlySha;
     let sw = Software;
 
     assert_eq!(acc.sha256(b"anything").expect("digest"), [0xA5; 32], "override did not take");
 
-    // ...and the primitive it did *not* override still works, identically to
-    // software. This is the fall-through the per-primitive design promises.
+    // ...and the primitive it did *not* accelerate still works, identically
+    // to the library it forwards to.
     let key = [0x11u8; 16];
     let iv = [0x22u8; 16];
     let (mut via_acc, mut via_sw) = ([0u8; 40], [0u8; 40]);
@@ -2322,7 +2349,7 @@ fn overriding_one_primitive_leaves_the_others_alone() {
     acc.aes128_ctr_apply_keystream(&key, &iv, &mut via_acc).expect("ctr via partial backend");
     sw.aes128_ctr_apply_keystream(&key, &iv, &mut via_sw).expect("ctr via software");
 
-    assert_eq!(via_acc, via_sw, "inherited default diverged from software");
+    assert_eq!(via_acc, via_sw, "the forwarded primitive diverged");
     assert_ne!(via_acc, [0u8; 40], "keystream was all zeros — nothing happened");
 }
 

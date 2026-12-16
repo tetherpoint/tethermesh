@@ -132,7 +132,21 @@ unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
 [lints]
 workspace = true
 
+[features]
+# The hand-written crypto: SHA-256, SHA-512, X25519, XEdDSA, AES-CTR and
+# AES-CCM, and backend::Software over them. Reference and test code only
+# (owner, 2026-12-15 and 2026-12-16): this crate is the protocol, and the
+# consumer supplies its own crypto through backend::Crypto
+# (docs/CRYPTO-REQUIREMENTS.md). Off by default, so no consumer build
+# contains it; this crate's own tests turn it on through the dev-dependency
+# below, and Kani builds it through cfg(kani).
+reference-crypto = []
+
 [dev-dependencies]
+# This crate itself, with the reference crypto, so its tests can check every
+# path bit for bit against the reference implementation and published
+# vectors. A dev-dependency only: it does not reach a consumer's build.
+tethermesh = { path = ".", features = ["reference-crypto"] }
 # The reference X25519 for differential testing ONLY. BSD-3-Clause, audited,
 # and never linked into the shipped library — see the note above. Hand-written
 # crypto that agrees with an audited implementation across thousands of random

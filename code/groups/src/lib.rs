@@ -45,9 +45,12 @@
 #[cfg(kani)]
 mod proofs;
 
-use tethermesh::backend::{self, ccm_open_appended_tag, ccm_seal_appending_tag, Crypto, Software};
+use tethermesh::backend::{self, ccm_open_appended_tag, ccm_seal_appending_tag, Crypto};
+#[cfg(any(feature = "reference-crypto", kani))]
+use tethermesh::backend::Software;
 use tethermesh::crypto::{CcmError, CCM_NONCE_LEN, CCM_TAG_LEN};
 use tethermesh::header::HEADER_LEN;
+#[cfg(any(feature = "reference-crypto", kani))]
 use tethermesh::sha256::sha256;
 
 /// Envelope format version. Bumped when the layout below changes.
@@ -197,6 +200,7 @@ pub fn aad_from_header(header: &[u8; HEADER_LEN]) -> [u8; AAD_LEN] {
 /// `SHA-256(group_key ‖ "tethermesh-groups-v1" ‖ epoch)`. The digest is exactly
 /// an AES-256 key, so there is no truncation step and no opportunity to
 /// truncate inconsistently at the two ends.
+#[cfg(any(feature = "reference-crypto", kani))]
 #[must_use]
 pub fn epoch_key(group_key: &[u8; 32], epoch: u8) -> [u8; 32] {
     let (input, n) = kdf_input(group_key, epoch);
@@ -209,7 +213,8 @@ pub fn epoch_key(group_key: &[u8; 32], epoch: u8) -> [u8; 32] {
     }
 }
 
-/// [`epoch_key`], with the digest computed by `crypto`.
+/// `epoch_key`, with the digest computed by `crypto`.
+/// (`epoch_key` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
@@ -275,7 +280,7 @@ pub fn nonce(from: u32, id: u32, epoch: u8) -> [u8; CCM_NONCE_LEN] {
 ///
 /// # Why these three travel together
 ///
-/// They are the entire input to key selection: [`epoch_key`] takes `group_key`
+/// They are the entire input to key selection: `epoch_key` takes `group_key`
 /// and `epoch`, and `group_id` is what a receiver checks before spending a CCM
 /// verification at all. Bundling them is not tidying — it removes a real
 /// hazard. `seal` used to take `group_id: u32` and `epoch: u8` as bare
@@ -288,7 +293,7 @@ pub fn nonce(from: u32, id: u32, epoch: u8) -> [u8; CCM_NONCE_LEN] {
 /// visible at the call site, which is the difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupEpoch<'a> {
-    /// The group's long-term key. [`epoch_key`] derives the working key from it.
+    /// The group's long-term key. `epoch_key` derives the working key from it.
     pub group_key: &'a [u8; 32],
     /// Which group. Never zero — [`Error::BadGroupId`] otherwise.
     pub group_id: u32,
@@ -347,6 +352,7 @@ pub struct Envelope<'a> {
 ///
 /// [`Error::BadGroupId`] for a zero group, [`Error::BufferTooSmall`] if `out`
 /// cannot hold the result.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn seal(
     group: &GroupEpoch<'_>,
     binding: &Binding<'_>,
@@ -357,11 +363,12 @@ pub fn seal(
     seal_with(&Software, group, binding, msg_type, plaintext, out)
 }
 
-/// [`seal`], with the key derivation and CCM done by `crypto`.
+/// `seal`, with the key derivation and CCM done by `crypto`.
+/// (`seal` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
-/// As [`seal`], and [`Error::Crypto`] for a provider failure.
+/// As `seal`, and [`Error::Crypto`] for a provider failure.
 pub fn seal_with(
     crypto: &(impl Crypto + ?Sized),
     group: &GroupEpoch<'_>,
@@ -457,6 +464,7 @@ pub fn parse(payload: &[u8]) -> Result<Envelope<'_>, Error> {
 /// not be used**, and a node should drop the frame *silently*, because
 /// answering "your tag was wrong" confirms group membership to anyone probing
 /// for it.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn open_in_place(
     group_key: &[u8; 32],
     binding: &Binding<'_>,
@@ -465,11 +473,12 @@ pub fn open_in_place(
     open_in_place_with(&Software, group_key, binding, buf)
 }
 
-/// [`open_in_place`], with the key derivation and CCM done by `crypto`.
+/// `open_in_place`, with the key derivation and CCM done by `crypto`.
+/// (`open_in_place` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
-/// As [`open_in_place`], and [`Error::Crypto`] for a provider failure.
+/// As `open_in_place`, and [`Error::Crypto`] for a provider failure.
 pub fn open_in_place_with(
     crypto: &(impl Crypto + ?Sized),
     group_key: &[u8; 32],

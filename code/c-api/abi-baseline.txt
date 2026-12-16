@@ -6,10 +6,10 @@
 # Refreshed DELIBERATELY, never to make a build pass. If this file
 # changed without TM_ABI_VERSION moving, that is the defect the
 # check exists to catch, and the fix is the version bump.
-# TM_ABI_VERSION: 9
+# TM_ABI_VERSION: 10
 typedef struct tm_ctx_t tm_ctx_t;
 typedef struct tm_outbox_t tm_outbox_t;
-#define TM_ABI_VERSION 9
+#define TM_ABI_VERSION 10
 #define TM_OK 0
 #define TM_E_ARG -1
 #define TM_E_ABI -2
@@ -20,6 +20,14 @@ typedef struct tm_outbox_t tm_outbox_t;
 #define TM_E_UNAUTHENTIC -7
 #define TM_E_SMALL_ORDER -8
 #define TM_E_RESERVED_PORTNUM -9
+#define TM_E_CRYPTO -10
+#define TM_CRYPTO_OK 0
+#define TM_CRYPTO_E_HARDWARE -1
+#define TM_CRYPTO_E_UNSUPPORTED -2
+#define TM_CRYPTO_E_SMALL_ORDER -3
+#define TM_CRYPTO_E_UNAUTHENTIC -4
+#define TM_CRYPTO_E_BAD_SIGNATURE -5
+#define TM_CRYPTO_E_BAD_TAG_LEN -6
 #define TM_SUPPRESSED_NONE 0
 #define TM_SUPPRESSED_DUPLICATE 1
 #define TM_SUPPRESSED_HOP_LIMIT 2
@@ -42,6 +50,43 @@ uint8_t relay_window_slots;
 uint8_t relay_hop_limit;
 uint8_t suppressed;
 } tm_rx_t;
+typedef struct tm_crypto_t {
+void *ctx;
+int32_t (*x25519)(void *ctx, const uint8_t *private_key, const uint8_t *peer_public, uint8_t *out);
+int32_t (*public_key)(void *ctx, const uint8_t *private_key, uint8_t *out);
+int32_t (*sha256)(void *ctx, const uint8_t *data, size_t len, uint8_t *out);
+int32_t (*sha512)(void *ctx, const uint8_t *data, size_t len, uint8_t *out);
+int32_t (*aes128_ctr)(void *ctx, const uint8_t *key, const uint8_t *iv, uint8_t *buf, size_t len);
+int32_t (*aes256_ccm_encrypt)(void *ctx,
+const uint8_t *key,
+const uint8_t *nonce,
+const uint8_t *aad,
+size_t aad_len,
+uint8_t *buf,
+size_t len,
+uint8_t *tag,
+size_t tag_len);
+int32_t (*aes256_ccm_decrypt)(void *ctx,
+const uint8_t *key,
+const uint8_t *nonce,
+const uint8_t *aad,
+size_t aad_len,
+uint8_t *buf,
+size_t len,
+const uint8_t *tag,
+size_t tag_len);
+int32_t (*xeddsa_verify)(void *ctx,
+const uint8_t *public_key,
+const uint8_t *msg,
+size_t msg_len,
+const uint8_t *signature);
+int32_t (*xeddsa_sign)(void *ctx,
+const uint8_t *private_key,
+const uint8_t *msg,
+size_t msg_len,
+const uint8_t *random,
+uint8_t *signature_out);
+} tm_crypto_t;
 typedef struct tm_user_t {
 const uint8_t *id;
 size_t id_len;
@@ -99,12 +144,14 @@ uint32_t airtime_us,
 uint64_t now_us,
 uint8_t heard_relayed,
 struct tm_rx_t *out);
-int32_t tm_frame_decrypt(uint8_t *frame_ptr,
+int32_t tm_frame_decrypt(const struct tm_crypto_t *crypto,
+uint8_t *frame_ptr,
 size_t frame_len,
 const struct tm_key_t *key,
 const uint8_t **payload_out,
 size_t *payload_len_out);
-int32_t tm_text_encode(uint32_t from,
+int32_t tm_text_encode(const struct tm_crypto_t *crypto,
+uint32_t from,
 uint32_t to,
 uint32_t id,
 uint8_t hop_limit,
@@ -115,7 +162,8 @@ const uint8_t *text,
 size_t text_len,
 uint8_t *out,
 size_t out_cap);
-int32_t tm_extension_encode(uint32_t from,
+int32_t tm_extension_encode(const struct tm_crypto_t *crypto,
+uint32_t from,
 uint32_t to,
 uint32_t id,
 uint8_t hop_limit,
@@ -154,7 +202,8 @@ size_t payload_len,
 uint32_t *out_request_id,
 uint32_t *out_status);
 int32_t tm_wants_ack(const uint8_t *frame_ptr, size_t frame_len, uint32_t our_node_num);
-int32_t tm_ack_encode(uint32_t from,
+int32_t tm_ack_encode(const struct tm_crypto_t *crypto,
+uint32_t from,
 uint32_t to,
 uint32_t id,
 uint32_t request_id,
@@ -163,11 +212,13 @@ uint8_t channel_hash,
 const struct tm_key_t *key,
 uint8_t *out,
 size_t out_cap);
-int32_t tm_x25519_public(const uint8_t *private_key,
+int32_t tm_x25519_public(const struct tm_crypto_t *crypto,
+const uint8_t *private_key,
 size_t private_len,
 uint8_t *out,
 size_t out_cap);
-int32_t tm_nodeinfo_encode(uint32_t from,
+int32_t tm_nodeinfo_encode(const struct tm_crypto_t *crypto,
+uint32_t from,
 uint32_t to,
 uint32_t id,
 uint8_t hop_limit,
@@ -177,18 +228,21 @@ const struct tm_key_t *key,
 const struct tm_user_t *user,
 uint8_t *out,
 size_t out_cap);
-int32_t tm_pki_agree(const uint8_t *private_key,
+int32_t tm_pki_agree(const struct tm_crypto_t *crypto,
+const uint8_t *private_key,
 size_t private_len,
 const uint8_t *peer_public,
 size_t peer_public_len,
 struct tm_pki_key_t *out);
 int32_t tm_is_pki(const uint8_t *frame, size_t frame_len);
-int32_t tm_pki_decrypt(uint8_t *frame,
+int32_t tm_pki_decrypt(const struct tm_crypto_t *crypto,
+uint8_t *frame,
 size_t frame_len,
 const struct tm_pki_key_t *key,
 const uint8_t **payload,
 size_t *payload_len);
-int32_t tm_pki_encode(uint32_t from,
+int32_t tm_pki_encode(const struct tm_crypto_t *crypto,
+uint32_t from,
 uint32_t to,
 uint32_t id,
 uint8_t hop_limit,

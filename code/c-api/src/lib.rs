@@ -119,7 +119,9 @@
 
 use core::slice;
 
-use tethermesh::backend::{ccm_open_appended_tag, ccm_seal_appending_tag, Crypto, Error as CryptoError, SecretKey, Software};
+use core::ffi::c_void;
+
+use tethermesh::backend::{self as backend, ccm_open_appended_tag, ccm_seal_appending_tag, Crypto, Error as CryptoError, SecretKey};
 use tethermesh::channel;
 use tethermesh::crypto;
 use tethermesh::header;
@@ -131,7 +133,6 @@ use tethermesh::history::PacketHistory;
 use tethermesh::airtime::DutyCycle;
 use tethermesh::history::Seen;
 use tethermesh::routing::{self, ContentionWindow, Observed, Relay, Role};
-use tethermesh::x25519;
 
 // Not under `test` OR `kani`: both link a harness that brings its own handler,
 // and only one may exist per program. `cargo kani --workspace` failed with
@@ -155,7 +156,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// Checked at init by the C side. A stale header against a rebuilt library is
 /// otherwise silent and produces symptoms attributable to anything at all;
 /// four bytes to make it impossible is a trade worth taking every time.
-pub const TM_ABI_VERSION: u32 = 9;
+pub const TM_ABI_VERSION: u32 = 10;
 
 #[no_mangle]
 pub extern "C" fn tm_abi_version() -> u32 {
@@ -256,6 +257,240 @@ pub const TM_E_SMALL_ORDER: i32 = -8;
 /// authentication, so anyone with a radio can emit any portnum they like. This
 /// keeps frame-construction knowledge in one place; it prevents nothing.
 pub const TM_E_RESERVED_PORTNUM: i32 = -9;
+/// The consumer's crypto (a [`TmCrypto`] function) failed or is missing:
+/// a hardware fault, an operation it does not support, or a null function
+/// pointer. Says nothing about the input; a bad tag or a small-order key keeps
+/// its own code.
+pub const TM_E_CRYPTO: i32 = -10;
+
+// ── Crypto, supplied by the consumer ────────────────────────────────────────
+//
+// This library is the Meshtastic protocol and ships no cryptography (owner,
+// 2026-12-16): the consumer implements it, from a library or hardware of its
+// choosing, and hands this table to every function that needs it.
+// docs/CRYPTO-REQUIREMENTS.md states exactly what each function must do and
+// the vectors that settle it. Each is the C form of one method of the Rust
+// `backend::Crypto` trait.
+
+/// A consumer crypto function succeeded.
+pub const TM_CRYPTO_OK: i32 = 0;
+/// The hardware or library failed: bus fault, timeout, busy. The one failure
+/// worth retrying, and never to be returned for a cryptographic verdict.
+pub const TM_CRYPTO_E_HARDWARE: i32 = -1;
+/// The function cannot do this operation as asked.
+pub const TM_CRYPTO_E_UNSUPPORTED: i32 = -2;
+/// X25519: the peer key is small-order, so the agreement would be zero.
+pub const TM_CRYPTO_E_SMALL_ORDER: i32 = -3;
+/// AES-CCM decrypt: the tag did not verify. `buf` must not be used.
+pub const TM_CRYPTO_E_UNAUTHENTIC: i32 = -4;
+/// XEdDSA verify: the signature did not verify.
+pub const TM_CRYPTO_E_BAD_SIGNATURE: i32 = -5;
+/// AES-CCM: a tag length CCM does not define (it defines 4, 6, ..., 16).
+pub const TM_CRYPTO_E_BAD_TAG_LEN: i32 = -6;
+
+/// The consumer's cryptography: one function per primitive, and an opaque
+/// `ctx` passed back to each.
+///
+/// Every function returns `TM_CRYPTO_OK` or one of the `TM_CRYPTO_E_*` codes.
+/// Lengths are fixed where the protocol fixes them: keys and agreements 32
+/// bytes, an AES-128 key and CTR counter block 16, an AES-256 key 32, a CCM
+/// nonce 13, digests 32 and 64, signatures and signing randomness 64. A
+/// function this build never calls may be null; calling a null one returns
+/// `TM_E_CRYPTO` from the library function that needed it.
+///
+/// Keys are passed as bytes. A key held in hardware and never revealed is
+/// expressible in the Rust API (`backend::SecretKey::Slot`), not yet here.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TmCrypto {
+    /// Passed unchanged as the first argument of every function below.
+    pub ctx: *mut c_void,
+    /// X25519 agreement: `out = X25519(private, peer)`, refusing a
+    /// small-order peer with `TM_CRYPTO_E_SMALL_ORDER`.
+    pub x25519: Option<unsafe extern "C" fn(ctx: *mut c_void, private_key: *const u8, peer_public: *const u8, out: *mut u8) -> i32>,
+    /// X25519 public key: `out = X25519(private, 9)`.
+    pub public_key: Option<unsafe extern "C" fn(ctx: *mut c_void, private_key: *const u8, out: *mut u8) -> i32>,
+    /// SHA-256 of `data[..len]` into `out` (32 bytes).
+    pub sha256: Option<unsafe extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize, out: *mut u8) -> i32>,
+    /// SHA-512 of `data[..len]` into `out` (64 bytes).
+    pub sha512: Option<unsafe extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize, out: *mut u8) -> i32>,
+    /// AES-128-CTR keystream applied to `buf[..len]` in place, starting from
+    /// the 16-byte counter block `iv`, incremented as one big-endian 128-bit
+    /// integer.
+    pub aes128_ctr: Option<unsafe extern "C" fn(ctx: *mut c_void, key: *const u8, iv: *const u8, buf: *mut u8, len: usize) -> i32>,
+    /// AES-256-CCM (RFC 3610, 13-byte nonce) encryption of `buf[..len]` in
+    /// place, authenticating `aad[..aad_len]`, writing a `tag_len`-byte tag.
+    pub aes256_ccm_encrypt: Option<
+        unsafe extern "C" fn(
+            ctx: *mut c_void,
+            key: *const u8,
+            nonce: *const u8,
+            aad: *const u8,
+            aad_len: usize,
+            buf: *mut u8,
+            len: usize,
+            tag: *mut u8,
+            tag_len: usize,
+        ) -> i32,
+    >,
+    /// AES-256-CCM decryption of `buf[..len]` in place, checking the tag.
+    /// A tag that does not verify is `TM_CRYPTO_E_UNAUTHENTIC`, never
+    /// `TM_CRYPTO_E_HARDWARE`.
+    pub aes256_ccm_decrypt: Option<
+        unsafe extern "C" fn(
+            ctx: *mut c_void,
+            key: *const u8,
+            nonce: *const u8,
+            aad: *const u8,
+            aad_len: usize,
+            buf: *mut u8,
+            len: usize,
+            tag: *const u8,
+            tag_len: usize,
+        ) -> i32,
+    >,
+    /// XEdDSA verification of `msg[..msg_len]` against an X25519 public key
+    /// and a 64-byte signature; `TM_CRYPTO_E_BAD_SIGNATURE` if it fails.
+    pub xeddsa_verify: Option<unsafe extern "C" fn(ctx: *mut c_void, public_key: *const u8, msg: *const u8, msg_len: usize, signature: *const u8) -> i32>,
+    /// XEdDSA signature over `msg[..msg_len]` with an X25519 private key and
+    /// 64 fresh random bytes, into `signature_out` (64 bytes).
+    pub xeddsa_sign: Option<
+        unsafe extern "C" fn(ctx: *mut c_void, private_key: *const u8, msg: *const u8, msg_len: usize, random: *const u8, signature_out: *mut u8) -> i32,
+    >,
+}
+
+/// The consumer's [`TmCrypto`] as this crate's [`Crypto`].
+///
+/// Calling one of its function pointers is the fourth kind of unsafe
+/// operation here, beside the three listed at the top: its precondition is
+/// that the consumer's function is sound for the pointers and lengths it is
+/// given, which are this crate's own buffers and always valid for them.
+struct Consumer<'a>(&'a TmCrypto);
+
+fn crypto_status(code: i32) -> Result<(), CryptoError> {
+    match code {
+        TM_CRYPTO_OK => Ok(()),
+        TM_CRYPTO_E_UNSUPPORTED => Err(CryptoError::Unsupported),
+        TM_CRYPTO_E_SMALL_ORDER => Err(CryptoError::SmallOrderPeer),
+        TM_CRYPTO_E_UNAUTHENTIC => Err(CryptoError::Ccm(crypto::CcmError::Unauthentic)),
+        TM_CRYPTO_E_BAD_SIGNATURE => Err(CryptoError::InvalidSignature),
+        TM_CRYPTO_E_BAD_TAG_LEN => Err(CryptoError::Ccm(crypto::CcmError::BadTagLen)),
+        // TM_CRYPTO_E_HARDWARE, and any code the table does not define: a
+        // failure, never a success.
+        _ => Err(CryptoError::Hardware),
+    }
+}
+
+impl Crypto for Consumer<'_> {
+    fn x25519(&self, secret: SecretKey<'_>, peer: &[u8; backend::KEY_LEN]) -> Result<[u8; backend::KEY_LEN], CryptoError> {
+        let (SecretKey::Bytes(private), Some(f)) = (secret, self.0.x25519) else {
+            return Err(CryptoError::Unsupported);
+        };
+        let mut out = [0u8; backend::KEY_LEN];
+        crypto_status(unsafe { f(self.0.ctx, private.as_ptr(), peer.as_ptr(), out.as_mut_ptr()) })?;
+        Ok(out)
+    }
+
+    fn public_key(&self, secret: SecretKey<'_>) -> Result<[u8; backend::KEY_LEN], CryptoError> {
+        let (SecretKey::Bytes(private), Some(f)) = (secret, self.0.public_key) else {
+            return Err(CryptoError::Unsupported);
+        };
+        let mut out = [0u8; backend::KEY_LEN];
+        crypto_status(unsafe { f(self.0.ctx, private.as_ptr(), out.as_mut_ptr()) })?;
+        Ok(out)
+    }
+
+    fn sha256(&self, data: &[u8]) -> Result<[u8; backend::SHA256_LEN], CryptoError> {
+        let f = self.0.sha256.ok_or(CryptoError::Unsupported)?;
+        let mut out = [0u8; backend::SHA256_LEN];
+        crypto_status(unsafe { f(self.0.ctx, data.as_ptr(), data.len(), out.as_mut_ptr()) })?;
+        Ok(out)
+    }
+
+    fn sha512(&self, data: &[u8]) -> Result<[u8; backend::SHA512_LEN], CryptoError> {
+        let f = self.0.sha512.ok_or(CryptoError::Unsupported)?;
+        let mut out = [0u8; backend::SHA512_LEN];
+        crypto_status(unsafe { f(self.0.ctx, data.as_ptr(), data.len(), out.as_mut_ptr()) })?;
+        Ok(out)
+    }
+
+    fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), CryptoError> {
+        let f = self.0.aes128_ctr.ok_or(CryptoError::Unsupported)?;
+        crypto_status(unsafe { f(self.0.ctx, key.as_ptr(), iv.as_ptr(), buffer.as_mut_ptr(), buffer.len()) })
+    }
+
+    fn aes256_ccm_encrypt_in_place_detached(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; crypto::CCM_NONCE_LEN],
+        associated_data: &[u8],
+        buffer: &mut [u8],
+        tag: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        let f = self.0.aes256_ccm_encrypt.ok_or(CryptoError::Unsupported)?;
+        crypto_status(unsafe {
+            f(
+                self.0.ctx,
+                key.as_ptr(),
+                nonce.as_ptr(),
+                associated_data.as_ptr(),
+                associated_data.len(),
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                tag.as_mut_ptr(),
+                tag.len(),
+            )
+        })
+    }
+
+    fn aes256_ccm_decrypt_in_place_detached(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; crypto::CCM_NONCE_LEN],
+        associated_data: &[u8],
+        buffer: &mut [u8],
+        tag: &[u8],
+    ) -> Result<(), CryptoError> {
+        let f = self.0.aes256_ccm_decrypt.ok_or(CryptoError::Unsupported)?;
+        crypto_status(unsafe {
+            f(
+                self.0.ctx,
+                key.as_ptr(),
+                nonce.as_ptr(),
+                associated_data.as_ptr(),
+                associated_data.len(),
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                tag.as_ptr(),
+                tag.len(),
+            )
+        })
+    }
+
+    fn xeddsa_verify(
+        &self,
+        public: &[u8; backend::KEY_LEN],
+        message: &[u8],
+        signature: &[u8; backend::SIGNATURE_LEN],
+    ) -> Result<(), CryptoError> {
+        let f = self.0.xeddsa_verify.ok_or(CryptoError::Unsupported)?;
+        crypto_status(unsafe { f(self.0.ctx, public.as_ptr(), message.as_ptr(), message.len(), signature.as_ptr()) })
+    }
+
+    fn xeddsa_sign(
+        &self,
+        secret: SecretKey<'_>,
+        message: &[u8],
+        random: &[u8; backend::RANDOM_LEN],
+    ) -> Result<[u8; backend::SIGNATURE_LEN], CryptoError> {
+        let (SecretKey::Bytes(private), Some(f)) = (secret, self.0.xeddsa_sign) else {
+            return Err(CryptoError::Unsupported);
+        };
+        let mut out = [0u8; backend::SIGNATURE_LEN];
+        crypto_status(unsafe { f(self.0.ctx, private.as_ptr(), message.as_ptr(), message.len(), random.as_ptr(), out.as_mut_ptr()) })?;
+        Ok(out)
+    }
+}
 
 /// Resolve a caller's requested retry policy, or refuse it.
 ///
@@ -320,6 +555,10 @@ pub fn map_delivery_error(e: DeliveryError) -> i32 {
         _ => TM_E_ARG,
     }
 }
+
+#[cfg(any(test, kani))]
+#[path = "tests/reference.rs"]
+mod reference;
 
 #[cfg(test)]
 mod tests;
@@ -612,22 +851,28 @@ pub unsafe extern "C" fn tm_rx_observe(
 /// key. Keeping them apart is what lets a relay work without one.
 #[no_mangle]
 pub unsafe extern "C" fn tm_frame_decrypt(
+    crypto: *const TmCrypto,
     frame_ptr: *mut u8,
     frame_len: usize,
     key: *const TmKey,
     payload_out: *mut *const u8,
     payload_len_out: *mut usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if frame_ptr.is_null() || key.is_null() || payload_out.is_null() || payload_len_out.is_null() {
         return TM_E_ARG;
     }
     let buf = unsafe { slice::from_raw_parts_mut(frame_ptr, frame_len) };
-    match frame::decode_in_place(buf, unsafe { &(*key).bytes }, 0) {
+    match frame::decode_in_place_with(&provider, buf, unsafe { &(*key).bytes }, 0) {
         Ok((_h, payload)) => {
             unsafe { *payload_out = payload.as_ptr() };
             unsafe { *payload_len_out = payload.len() };
             TM_OK
         }
+        Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_SHORT,
     }
 }
@@ -653,6 +898,7 @@ pub unsafe extern "C" fn tm_frame_decrypt(
 /// Returns the frame length, or negative on error.
 #[no_mangle]
 pub unsafe extern "C" fn tm_text_encode(
+    crypto: *const TmCrypto,
     from: u32,
     to: u32,
     id: u32,
@@ -665,6 +911,10 @@ pub unsafe extern "C" fn tm_text_encode(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if key.is_null() || text.is_null() || out.is_null() {
         return TM_E_ARG;
     }
@@ -711,8 +961,9 @@ pub unsafe extern "C" fn tm_text_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode(&header, body, unsafe { &(*key).bytes }, 0, dst) {
+    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
         Ok(n) => n as i32,
+        Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
     }
 }
@@ -763,6 +1014,7 @@ const fn portnum_is_private_use(portnum: u32) -> bool {
 /// Returns the frame length, or negative on error.
 #[no_mangle]
 pub unsafe extern "C" fn tm_extension_encode(
+    crypto: *const TmCrypto,
     from: u32,
     to: u32,
     id: u32,
@@ -776,6 +1028,10 @@ pub unsafe extern "C" fn tm_extension_encode(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if !portnum_is_private_use(portnum) {
         return TM_E_RESERVED_PORTNUM;
     }
@@ -816,8 +1072,9 @@ pub unsafe extern "C" fn tm_extension_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode(&header, body, unsafe { &(*key).bytes }, 0, dst) {
+    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
         Ok(n) => n as i32,
+        Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
     }
 }
@@ -1141,6 +1398,7 @@ pub unsafe extern "C" fn tm_wants_ack(
 /// spends shared airtime for no delivery benefit.
 #[no_mangle]
 pub unsafe extern "C" fn tm_ack_encode(
+    crypto: *const TmCrypto,
     from: u32,
     to: u32,
     id: u32,
@@ -1151,6 +1409,10 @@ pub unsafe extern "C" fn tm_ack_encode(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if key.is_null() || out.is_null() {
         return TM_E_ARG;
     }
@@ -1184,11 +1446,12 @@ pub unsafe extern "C" fn tm_ack_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode(&header, body, unsafe { &(*key).bytes }, 0, dst) {
+    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
         Ok(n) => match i32::try_from(n) {
             Ok(v) => v,
             Err(_) => TM_E_SHORT,
         },
+        Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
     }
 }
@@ -1220,32 +1483,36 @@ pub unsafe extern "C" fn tm_ack_encode(
 /// that never becomes addressable at all.
 #[no_mangle]
 pub unsafe extern "C" fn tm_x25519_public(
+    crypto: *const TmCrypto,
     private_key: *const u8,
     private_len: usize,
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if private_key.is_null() || out.is_null() {
         return TM_E_ARG;
     }
-    if private_len != x25519::KEY_LEN {
+    if private_len != backend::KEY_LEN {
         return TM_E_BAD_KEY_LEN;
     }
-    if out_cap < x25519::KEY_LEN {
+    if out_cap < backend::KEY_LEN {
         return TM_E_SHORT;
     }
     let src = unsafe { slice::from_raw_parts(private_key, private_len) };
-    let mut scalar = [0u8; x25519::KEY_LEN];
+    let mut scalar = [0u8; backend::KEY_LEN];
     // zip, never copy_from_slice: that call compiles to a length-mismatch panic
     // path, and check_rust_rules.sh reads the built object for exactly that
     // symbol. It has caught one here before.
     for (d, s) in scalar.iter_mut().zip(src.iter()) {
         *d = *s;
     }
-    // Through the provider, as every primitive here is. The software provider
-    // cannot fail for a key given as bytes.
-    let Ok(public) = Software.public_key(SecretKey::Bytes(&scalar)) else {
-        return TM_E_ARG;
+    // Through the consumer's provider, as every primitive here is.
+    let Ok(public) = provider.public_key(SecretKey::Bytes(&scalar)) else {
+        return TM_E_CRYPTO;
     };
     let dst = unsafe { slice::from_raw_parts_mut(out, out_cap) };
     for (d, s) in dst.iter_mut().zip(public.iter()) {
@@ -1317,6 +1584,7 @@ unsafe fn borrow<'a>(p: *const u8, len: usize) -> &'a [u8] {
 /// for three separate nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tm_nodeinfo_encode(
+    crypto: *const TmCrypto,
     from: u32,
     to: u32,
     id: u32,
@@ -1328,6 +1596,10 @@ pub unsafe extern "C" fn tm_nodeinfo_encode(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if key.is_null() || user.is_null() || out.is_null() {
         return TM_E_ARG;
     }
@@ -1379,11 +1651,12 @@ pub unsafe extern "C" fn tm_nodeinfo_encode(
         relay_node: (from & 0xFF) as u8,
     };
     let dst = unsafe { slice::from_raw_parts_mut(out, out_cap) };
-    match frame::encode(&header, body, unsafe { &(*key).bytes }, 0, dst) {
+    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
         Ok(n) => match i32::try_from(n) {
             Ok(v) => v,
             Err(_) => TM_E_SHORT,
         },
+        Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
     }
 }
@@ -1443,33 +1716,38 @@ fn pki_nonce(id: u32, extra_nonce: [u8; 4], from: u32) -> [u8; crypto::CCM_NONCE
 /// per peer and keep the result, rather than paying for a ladder per frame.
 #[no_mangle]
 pub unsafe extern "C" fn tm_pki_agree(
+    crypto: *const TmCrypto,
     private_key: *const u8,
     private_len: usize,
     peer_public: *const u8,
     peer_public_len: usize,
     out: *mut TmPkiKey,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if private_key.is_null() || peer_public.is_null() || out.is_null() {
         return TM_E_ARG;
     }
-    if private_len != x25519::KEY_LEN || peer_public_len != x25519::KEY_LEN {
+    if private_len != backend::KEY_LEN || peer_public_len != backend::KEY_LEN {
         return TM_E_BAD_KEY_LEN;
     }
-    let mut priv_k = [0u8; x25519::KEY_LEN];
-    let mut peer_k = [0u8; x25519::KEY_LEN];
+    let mut priv_k = [0u8; backend::KEY_LEN];
+    let mut peer_k = [0u8; backend::KEY_LEN];
     for (d, s) in priv_k.iter_mut().zip(unsafe { slice::from_raw_parts(private_key, private_len) }) {
         *d = *s;
     }
     for (d, s) in peer_k.iter_mut().zip(unsafe { slice::from_raw_parts(peer_public, peer_public_len) }) {
         *d = *s;
     }
-    let shared = match Software.x25519(SecretKey::Bytes(&priv_k), &peer_k) {
+    let shared = match provider.x25519(SecretKey::Bytes(&priv_k), &peer_k) {
         Ok(shared) => shared,
         Err(CryptoError::SmallOrderPeer) => return TM_E_SMALL_ORDER,
-        Err(_) => return TM_E_ARG,
+        Err(_) => return TM_E_CRYPTO,
     };
-    let Ok(key) = Software.sha256(&shared) else {
-        return TM_E_ARG;
+    let Ok(key) = provider.sha256(&shared) else {
+        return TM_E_CRYPTO;
     };
     unsafe { (*out).bytes = key };
     TM_OK
@@ -1514,12 +1792,17 @@ const PKI_OVERHEAD: usize = 12;
 /// `extra_nonce` travels at the *end* of the payload, not with the header.
 #[no_mangle]
 pub unsafe extern "C" fn tm_pki_decrypt(
+    crypto: *const TmCrypto,
     frame: *mut u8,
     frame_len: usize,
     key: *const TmPkiKey,
     payload: *mut *const u8,
     payload_len: *mut usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if frame.is_null() || key.is_null() || payload.is_null() || payload_len.is_null() {
         return TM_E_ARG;
     }
@@ -1546,14 +1829,15 @@ pub unsafe extern "C" fn tm_pki_decrypt(
     let Some(sealed) = body.get_mut(..sealed_len) else {
         return TM_E_SHORT;
     };
-    match ccm_open_appended_tag(&Software, unsafe { &(*key).bytes }, &nonce, &[], sealed, crypto::CCM_TAG_LEN) {
+    match ccm_open_appended_tag(&provider, unsafe { &(*key).bytes }, &nonce, &[], sealed, crypto::CCM_TAG_LEN) {
         Ok(n) => {
             unsafe { *payload = sealed.as_ptr() };
             unsafe { *payload_len = n };
             TM_OK
         }
         Err(CryptoError::Ccm(crypto::CcmError::Unauthentic)) => TM_E_UNAUTHENTIC,
-        Err(_) => TM_E_SHORT,
+        Err(CryptoError::Ccm(_)) => TM_E_SHORT,
+        Err(_) => TM_E_CRYPTO,
     }
 }
 
@@ -1568,6 +1852,7 @@ pub unsafe extern "C" fn tm_pki_decrypt(
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn tm_pki_encode(
+    crypto: *const TmCrypto,
     from: u32,
     to: u32,
     id: u32,
@@ -1581,6 +1866,10 @@ pub unsafe extern "C" fn tm_pki_encode(
     out: *mut u8,
     out_cap: usize,
 ) -> i32 {
+    if crypto.is_null() {
+        return TM_E_ARG;
+    }
+    let provider = Consumer(unsafe { &*crypto });
     if key.is_null() || payload.is_null() || out.is_null() {
         return TM_E_ARG;
     }
@@ -1595,11 +1884,12 @@ pub unsafe extern "C" fn tm_pki_encode(
     };
 
     let nonce = pki_nonce(id, extra_nonce.to_le_bytes(), from);
-    let Ok(sealed) =
-        ccm_seal_appending_tag(&Software, unsafe { &(*key).bytes }, &nonce, &[], &mut work, plain_len, crypto::CCM_TAG_LEN)
-    else {
-        return TM_E_SHORT;
-    };
+    let sealed =
+        match ccm_seal_appending_tag(&provider, unsafe { &(*key).bytes }, &nonce, &[], &mut work, plain_len, crypto::CCM_TAG_LEN) {
+            Ok(n) => n,
+            Err(CryptoError::Ccm(_)) => return TM_E_SHORT,
+            Err(_) => return TM_E_CRYPTO,
+        };
 
     let header = Header {
         to,

@@ -865,6 +865,7 @@ dependencies = [
  "libcrux-curve25519",
  "rand 0.8.7",
  "sha2",
+ "tethermesh",
  "x25519-dalek",
 ]
 
@@ -873,6 +874,7 @@ name = "tethermesh_groups"
 version = "0.1.0"
 dependencies = [
  "tethermesh",
+ "tethermesh_groups",
 ]
 
 [[package]]

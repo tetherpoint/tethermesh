@@ -27,6 +27,7 @@
 //!
 //! Run with `cargo kani -p tmffi`.
 
+use crate::reference::REFERENCE;
 use crate::{
     classify_ack, portnum_is_private_use, resolve_retry_policy, tm_data_decode, tm_header_peek,
     tm_key_from_index, tm_pki_decrypt, TmData, TmHeader, TmKey, TmPkiKey, RetryPolicy,
@@ -134,7 +135,7 @@ fn tm_pki_decrypt_refuses_every_frame_too_short_to_hold_one() {
     let mut payload: *const u8 = core::ptr::null();
     let mut payload_len: usize = 0;
     let rc = unsafe {
-        tm_pki_decrypt(buf.as_mut_ptr(), len, &key, &mut payload, &mut payload_len)
+        tm_pki_decrypt(&REFERENCE, buf.as_mut_ptr(), len, &key, &mut payload, &mut payload_len)
     };
     assert!(rc == TM_E_SHORT, "a runt must be refused, not parsed");
 }

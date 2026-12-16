@@ -18,7 +18,7 @@
 //! frame is 233 bytes at most and the radio takes the better part of a second
 //! to send it, so software crypto is never the bottleneck.
 //!
-//! The reason is **side-channel resistance**. [`crate::x25519`] states plainly
+//! The reason is **side-channel resistance**. `crate::x25519` states plainly
 //! that its constant-time property is a strong expectation rather than a
 //! guarantee, because Rust cannot express "do not turn this mask into a
 //! branch" and nothing here verifies the emitted code. Hardware designed
@@ -95,10 +95,17 @@
 //! the part contends for it.
 
 use crate::crypto::{self, CcmError, CCM_NONCE_LEN};
-use crate::sha256;
-use crate::sha512;
-use crate::x25519::{self, KEY_LEN};
-use crate::xeddsa::{self, RANDOM_LEN, SIGNATURE_LEN};
+
+/// Length of an X25519 key, private or public, and of an agreement.
+pub const KEY_LEN: usize = 32;
+/// Length of a SHA-256 digest.
+pub const SHA256_LEN: usize = 32;
+/// Length of a SHA-512 digest.
+pub const SHA512_LEN: usize = 64;
+/// Length of an XEdDSA signature.
+pub const SIGNATURE_LEN: usize = 64;
+/// Bytes of caller-supplied randomness an XEdDSA signature takes.
+pub const RANDOM_LEN: usize = 64;
 
 /// Why a backend could not complete an operation.
 ///
@@ -162,25 +169,28 @@ pub enum SecretKey<'a> {
     /// A key held inside the accelerator, named by slot.
     ///
     /// The scalar is never returned, and on most parts cannot be. Backends
-    /// without key custody return [`Error::Unsupported`], which is what every
-    /// software default below does. Storage is not enough: a part that can
+    /// without key custody return [`Error::Unsupported`], as the reference
+    /// provider does. Storage is not enough: a part that can
     /// hold a key but not compute with it in place has nothing to name here.
     Slot(u16),
 }
 
 /// The cryptographic primitives this stack needs.
 ///
-/// Implement it to route any subset onto hardware or onto a vetted library.
-/// Everything not overridden falls back to the portable software
-/// implementation, so a backend that accelerates only SHA-256 really is a
-/// short `impl` with one method.
+/// **The consumer implements it**, over a vetted library, hardware, or a mix:
+/// this crate is the protocol and ships no crypto of its own. Every method is
+/// required. `docs/CRYPTO-REQUIREMENTS.md` states exactly what each must do,
+/// with the test vectors that settle it, and lists libraries that may serve.
+/// A backend that accelerates only some primitives forwards the rest to its
+/// library of choice.
 ///
 /// # The shapes are the common ones, not one library's
 ///
-/// The owner's decision of 2026-12-15 (`docs/CRYPTO-DEPENDENCY.md`) is that the
-/// hand-written primitives in this crate are the **reference**, and which
-/// provider an implementation runs is **not yet decided**: a crypto library,
-/// a hardware engine, or a mix. So no method copies any one library's API.
+/// The owner's decisions of 2026-12-15 and 2026-12-16
+/// (`docs/CRYPTO-DEPENDENCY.md`) are that the hand-written primitives in this
+/// crate are the **reference**, built for tests only, and that the provider is
+/// the consumer's choice: a crypto library, a hardware engine, or a mix. So no
+/// method copies any one library's API.
 /// Each takes the form the widely used libraries share for that primitive, so
 /// that whichever is chosen, a provider is a thin adapter rather than a
 /// translation:
@@ -205,9 +215,10 @@ pub enum SecretKey<'a> {
 /// - **Randomness is passed as bytes**, not as a generator: this crate has no
 ///   generator and no global state, so the caller supplies 64 fresh bytes.
 ///
-/// The trait depends on no crypto library. Every third-party one measured
-/// keeps panic paths in the linked image, which `gates/check_rust_rules.sh`
-/// refuses, and choosing one is the open decision.
+/// The trait depends on no crypto library. Whether a provider keeps panic
+/// paths, allocates or runs in constant time is the consumer's to establish
+/// for the provider it chooses; `docs/CRYPTO-REQUIREMENTS.md` says what this
+/// crate holds itself to and what was measured of some candidates.
 pub trait Crypto {
     /// X25519 agreement.
     ///
@@ -216,12 +227,7 @@ pub trait Crypto {
     /// [`Error::SmallOrderPeer`] for a small-order `peer`,
     /// [`Error::Unsupported`] for a [`SecretKey::Slot`] this backend does not
     /// hold, [`Error::Hardware`] for a peripheral or bus failure.
-    fn x25519(&self, secret: SecretKey<'_>, peer: &[u8; KEY_LEN]) -> Result<[u8; KEY_LEN], Error> {
-        match secret {
-            SecretKey::Bytes(s) => x25519::x25519(s, peer).ok_or(Error::SmallOrderPeer),
-            SecretKey::Slot(_) => Err(Error::Unsupported),
-        }
-    }
+    fn x25519(&self, secret: SecretKey<'_>, peer: &[u8; KEY_LEN]) -> Result<[u8; KEY_LEN], Error>;
 
     /// The public key for a secret key.
     ///
@@ -229,12 +235,7 @@ pub trait Crypto {
     ///
     /// [`Error::Unsupported`] for a [`SecretKey::Slot`] this backend does not
     /// hold, [`Error::Hardware`] for a peripheral or bus failure.
-    fn public_key(&self, secret: SecretKey<'_>) -> Result<[u8; KEY_LEN], Error> {
-        match secret {
-            SecretKey::Bytes(s) => Ok(x25519::public_key(s)),
-            SecretKey::Slot(_) => Err(Error::Unsupported),
-        }
-    }
+    fn public_key(&self, secret: SecretKey<'_>) -> Result<[u8; KEY_LEN], Error>;
 
     /// SHA-256 of `data`, used for the direct-message key derivation.
     ///
@@ -246,18 +247,14 @@ pub trait Crypto {
     /// # Errors
     ///
     /// [`Error::Hardware`] for a peripheral or bus failure.
-    fn sha256(&self, data: &[u8]) -> Result<[u8; sha256::DIGEST_LEN], Error> {
-        Ok(sha256::sha256(data))
-    }
+    fn sha256(&self, data: &[u8]) -> Result<[u8; SHA256_LEN], Error>;
 
     /// SHA-512 of `data`.
     ///
     /// # Errors
     ///
     /// [`Error::Hardware`] for a peripheral or bus failure.
-    fn sha512(&self, data: &[u8]) -> Result<[u8; sha512::DIGEST_LEN], Error> {
-        Ok(sha512::sha512(data))
-    }
+    fn sha512(&self, data: &[u8]) -> Result<[u8; SHA512_LEN], Error>;
 
     /// AES-128-CTR over channel traffic, applied to `buffer` in place.
     ///
@@ -266,10 +263,7 @@ pub trait Crypto {
     /// # Errors
     ///
     /// [`Error::Hardware`] for a peripheral or bus failure.
-    fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
-        crypto::ctr_apply(key, iv, buffer);
-        Ok(())
-    }
+    fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error>;
 
     /// AES-256-CCM encryption of `buffer` in place, writing the tag to `tag`.
     ///
@@ -286,9 +280,7 @@ pub trait Crypto {
         associated_data: &[u8],
         buffer: &mut [u8],
         tag: &mut [u8],
-    ) -> Result<(), Error> {
-        crypto::ccm_encrypt_in_place_detached(key, nonce, associated_data, buffer, tag).map_err(Error::Ccm)
-    }
+    ) -> Result<(), Error>;
 
     /// AES-256-CCM decryption of `buffer` in place, checking `tag`.
     ///
@@ -306,9 +298,7 @@ pub trait Crypto {
         associated_data: &[u8],
         buffer: &mut [u8],
         tag: &[u8],
-    ) -> Result<(), Error> {
-        crypto::ccm_decrypt_in_place_detached(key, nonce, associated_data, buffer, tag).map_err(Error::Ccm)
-    }
+    ) -> Result<(), Error>;
 
     /// Verify an XEdDSA signature over `message` under an X25519 public key.
     ///
@@ -322,18 +312,12 @@ pub trait Crypto {
         public: &[u8; KEY_LEN],
         message: &[u8],
         signature: &[u8; SIGNATURE_LEN],
-    ) -> Result<(), Error> {
-        if xeddsa::verify(public, message, signature) {
-            Ok(())
-        } else {
-            Err(Error::InvalidSignature)
-        }
-    }
+    ) -> Result<(), Error>;
 
     /// Sign `message` with an X25519 private key, as XEdDSA specifies.
     ///
-    /// `random` must be 64 fresh bytes from a cryptographic generator; see
-    /// [`crate::xeddsa::sign`].
+    /// `random` must be 64 fresh bytes from a cryptographic generator, as
+    /// XEdDSA specifies.
     ///
     /// # Errors
     ///
@@ -344,12 +328,7 @@ pub trait Crypto {
         secret: SecretKey<'_>,
         message: &[u8],
         random: &[u8; RANDOM_LEN],
-    ) -> Result<[u8; SIGNATURE_LEN], Error> {
-        match secret {
-            SecretKey::Bytes(s) => Ok(xeddsa::sign(s, message, random)),
-            SecretKey::Slot(_) => Err(Error::Unsupported),
-        }
-    }
+    ) -> Result<[u8; SIGNATURE_LEN], Error>;
 }
 
 /// Seal `buf[..msg_len]` in place through `crypto` and append a `tag_len`-byte
@@ -419,23 +398,85 @@ pub fn ccm_open_appended_tag(
     Ok(msg_len)
 }
 
-/// The portable implementation: this crate's hand-written primitives.
+/// The reference provider: this crate's hand-written primitives.
 ///
-/// **It is the reference provider, not a recommendation for production.** By
-/// the owner's decision of 2026-12-15 (`docs/CRYPTO-DEPENDENCY.md`) the
-/// hand-written code is test and reference code, and which provider an
-/// implementation should run is decided later. Until then it remains what
-/// the convenience functions without a backend argument use, so no existing
-/// caller changes.
-///
-/// Every method is the trait default, so this type exists to be named rather
-/// than to add behaviour — and to make "no backend" an explicit choice at a
-/// call site rather than an implicit one.
+/// **Test and reference code, never a consumer's provider.** By the owner's
+/// decisions of 2026-12-15 and 2026-12-16 (`docs/CRYPTO-DEPENDENCY.md`) it
+/// exists to check this crate bit for bit against the reference
+/// implementation and published vectors, and is built only with the
+/// `reference-crypto` feature, which this crate's own tests turn on, or under
+/// Kani. A consumer implements [`Crypto`] itself.
 ///
 /// It has no key custody, so [`SecretKey::Slot`] is [`Error::Unsupported`] on
 /// every path. Software cannot offer custody it does not have, and pretending
 /// otherwise by accepting a slot number would be the worst outcome available.
+#[cfg(any(feature = "reference-crypto", kani))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Software;
 
-impl Crypto for Software {}
+#[cfg(any(feature = "reference-crypto", kani))]
+impl Crypto for Software {
+    fn x25519(&self, secret: SecretKey<'_>, peer: &[u8; KEY_LEN]) -> Result<[u8; KEY_LEN], Error> {
+        match secret {
+            SecretKey::Bytes(s) => crate::x25519::x25519(s, peer).ok_or(Error::SmallOrderPeer),
+            SecretKey::Slot(_) => Err(Error::Unsupported),
+        }
+    }
+
+    fn public_key(&self, secret: SecretKey<'_>) -> Result<[u8; KEY_LEN], Error> {
+        match secret {
+            SecretKey::Bytes(s) => Ok(crate::x25519::public_key(s)),
+            SecretKey::Slot(_) => Err(Error::Unsupported),
+        }
+    }
+
+    fn sha256(&self, data: &[u8]) -> Result<[u8; SHA256_LEN], Error> {
+        Ok(crate::sha256::sha256(data))
+    }
+
+    fn sha512(&self, data: &[u8]) -> Result<[u8; SHA512_LEN], Error> {
+        Ok(crate::sha512::sha512(data))
+    }
+
+    fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
+        crypto::ctr_apply(key, iv, buffer);
+        Ok(())
+    }
+
+    fn aes256_ccm_encrypt_in_place_detached(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; CCM_NONCE_LEN],
+        associated_data: &[u8],
+        buffer: &mut [u8],
+        tag: &mut [u8],
+    ) -> Result<(), Error> {
+        crypto::ccm_encrypt_in_place_detached(key, nonce, associated_data, buffer, tag).map_err(Error::Ccm)
+    }
+
+    fn aes256_ccm_decrypt_in_place_detached(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; CCM_NONCE_LEN],
+        associated_data: &[u8],
+        buffer: &mut [u8],
+        tag: &[u8],
+    ) -> Result<(), Error> {
+        crypto::ccm_decrypt_in_place_detached(key, nonce, associated_data, buffer, tag).map_err(Error::Ccm)
+    }
+
+    fn xeddsa_verify(&self, public: &[u8; KEY_LEN], message: &[u8], signature: &[u8; SIGNATURE_LEN]) -> Result<(), Error> {
+        if crate::xeddsa::verify(public, message, signature) {
+            Ok(())
+        } else {
+            Err(Error::InvalidSignature)
+        }
+    }
+
+    fn xeddsa_sign(&self, secret: SecretKey<'_>, message: &[u8], random: &[u8; RANDOM_LEN]) -> Result<[u8; SIGNATURE_LEN], Error> {
+        match secret {
+            SecretKey::Bytes(s) => Ok(crate::xeddsa::sign(s, message, random)),
+            SecretKey::Slot(_) => Err(Error::Unsupported),
+        }
+    }
+}

@@ -374,41 +374,51 @@ fn seal_composes_the_nonce_and_aad_the_way_the_spec_says() {
     );
 }
 
-/// A provider whose every primitive this bundle uses reports a hardware fault.
-struct Failing;
+/// A provider that reports a hardware fault for the key derivation (`$kdf`),
+/// the CCM (`$ccm`), or both, and forwards everything else to the reference.
+/// The trait has no defaults since 2026-12-16, so the forwarding is explicit.
+macro_rules! faulty_provider {
+    ($name:ident, $kdf:expr, $ccm:expr) => {
+        struct $name;
 
-impl Crypto for Failing {
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32], backend::Error> {
-        Err(backend::Error::Hardware)
-    }
-    fn aes256_ccm_encrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &mut [u8]) -> Result<(), backend::Error> {
-        Err(backend::Error::Hardware)
-    }
-    fn aes256_ccm_decrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &[u8]) -> Result<(), backend::Error> {
-        Err(backend::Error::Hardware)
-    }
+        impl Crypto for $name {
+            fn sha256(&self, d: &[u8]) -> Result<[u8; 32], backend::Error> {
+                if $kdf { Err(backend::Error::Hardware) } else { Software.sha256(d) }
+            }
+            fn aes256_ccm_encrypt_in_place_detached(&self, k: &[u8; 32], n: &[u8; CCM_NONCE_LEN], a: &[u8], b: &mut [u8], t: &mut [u8]) -> Result<(), backend::Error> {
+                if $ccm { Err(backend::Error::Hardware) } else { Software.aes256_ccm_encrypt_in_place_detached(k, n, a, b, t) }
+            }
+            fn aes256_ccm_decrypt_in_place_detached(&self, k: &[u8; 32], n: &[u8; CCM_NONCE_LEN], a: &[u8], b: &mut [u8], t: &[u8]) -> Result<(), backend::Error> {
+                if $ccm { Err(backend::Error::Hardware) } else { Software.aes256_ccm_decrypt_in_place_detached(k, n, a, b, t) }
+            }
+            fn x25519(&self, s: tethermesh::backend::SecretKey<'_>, p: &[u8; 32]) -> Result<[u8; 32], backend::Error> {
+                Software.x25519(s, p)
+            }
+            fn public_key(&self, s: tethermesh::backend::SecretKey<'_>) -> Result<[u8; 32], backend::Error> {
+                Software.public_key(s)
+            }
+            fn sha512(&self, d: &[u8]) -> Result<[u8; 64], backend::Error> {
+                Software.sha512(d)
+            }
+            fn aes128_ctr_apply_keystream(&self, k: &[u8; 16], iv: &[u8; 16], b: &mut [u8]) -> Result<(), backend::Error> {
+                Software.aes128_ctr_apply_keystream(k, iv, b)
+            }
+            fn xeddsa_verify(&self, p: &[u8; 32], m: &[u8], s: &[u8; 64]) -> Result<(), backend::Error> {
+                Software.xeddsa_verify(p, m, s)
+            }
+            fn xeddsa_sign(&self, s: tethermesh::backend::SecretKey<'_>, m: &[u8], r: &[u8; 64]) -> Result<[u8; 64], backend::Error> {
+                Software.xeddsa_sign(s, m, r)
+            }
+        }
+    };
 }
 
-/// Only the key derivation works, so the CCM call is the one that must fail.
-struct FailingCcm;
-
-impl Crypto for FailingCcm {
-    fn aes256_ccm_encrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &mut [u8]) -> Result<(), backend::Error> {
-        Err(backend::Error::Hardware)
-    }
-    fn aes256_ccm_decrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &[u8]) -> Result<(), backend::Error> {
-        Err(backend::Error::Hardware)
-    }
-}
-
-/// Only the CCM works, so the key derivation is the one that must fail.
-struct FailingKdf;
-
-impl Crypto for FailingKdf {
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32], backend::Error> {
-        Err(backend::Error::Hardware)
-    }
-}
+// Every primitive this bundle uses fails.
+faulty_provider!(Failing, true, true);
+// Only the key derivation works, so the CCM call is the one that must fail.
+faulty_provider!(FailingCcm, false, true);
+// Only the CCM works, so the key derivation is the one that must fail.
+faulty_provider!(FailingKdf, true, false);
 
 #[test]
 fn seal_and_open_use_the_provider_they_are_given() {

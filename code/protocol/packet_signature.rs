@@ -4,7 +4,7 @@
 //! Packet signatures: which bytes a signature covers, and what a receiver does
 //! with the result. Firmware 2.8 and later.
 //!
-//! The cryptography is [`crate::xeddsa`]. This module is the wire binding, and
+//! The cryptography is XEdDSA, through `backend::Crypto`. This module is the wire binding, and
 //! every rule in it comes from one of two places, recorded in
 //! `docs/WIRE_REFERENCE.md` with its source:
 //!
@@ -33,7 +33,7 @@
 use crate::backend::{Crypto, Error, SecretKey};
 use crate::frame::MAX_PAYLOAD;
 use crate::message::Data;
-use crate::xeddsa::{KEY_LEN, RANDOM_LEN, SIGNATURE_LEN};
+use crate::backend::{KEY_LEN, RANDOM_LEN, SIGNATURE_LEN};
 
 /// The first signed byte.
 pub const SIGNED_VERSION: u8 = 1;
@@ -173,7 +173,7 @@ pub fn check(
 /// already in `data` is ignored, because it is not part of the signed bytes.
 ///
 /// `random` is 64 fresh bytes from a cryptographic generator; see
-/// [`crate::xeddsa::sign`]. Whether to sign at all, which the documentation
+/// XEdDSA's `sign`. Whether to sign at all, which the documentation
 /// ties to the packet fitting in one frame with its signature, is the
 /// caller's decision: this crate does not know the frame budget at this layer.
 ///

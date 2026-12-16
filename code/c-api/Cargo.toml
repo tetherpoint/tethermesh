@@ -27,5 +27,10 @@ tethermesh = { path = "../.." }
 # Cortex-M33 image, which is the property that matters and the only one this
 # crate exists to preserve.
 
+# The tests and proofs run the core's reference crypto through a tm_crypto_t
+# table (src/tests/reference.rs); the staticlib carries none.
+[dev-dependencies]
+tethermesh = { path = "../..", features = ["reference-crypto"] }
+
 [lints]
 workspace = true

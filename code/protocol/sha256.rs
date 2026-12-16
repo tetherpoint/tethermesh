@@ -16,7 +16,7 @@
 //! into — there is no allocator here to make one.
 
 /// Digest length.
-pub const DIGEST_LEN: usize = 32;
+pub const DIGEST_LEN: usize = crate::backend::SHA256_LEN;
 
 const BLOCK: usize = 64;
 

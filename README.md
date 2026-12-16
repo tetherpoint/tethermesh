@@ -127,11 +127,15 @@ An extension belongs here only if **both** hold: an unmodified stock node relays
 
 ## Cryptography
 
+**This library ships no cryptography; the consumer supplies it.** tethermesh is the Meshtastic protocol. The operations the protocol needs — AES-128/256-CTR for channels, AES-256-CCM and X25519 for direct messages, SHA-256 for key derivation, XEdDSA (with SHA-512) for 2.8 packet signatures — are named by the `backend::Crypto` trait in Rust and the `tm_crypto_t` table in C, and implemented by the consumer from a library or hardware of its choosing. `docs/CRYPTO-REQUIREMENTS.md` states exactly what each must do, the vectors that settle it, and libraries that may serve.
+
+**The hand-written crypto here is the reference, for tests only.** It exists so this repository can build frames and verify them bit for bit against the reference implementation and published vectors. It is compiled only with the `reference-crypto` feature, which this repository's own tests turn on, and under Kani; no consumer build contains it. What follows describes that reference.
+
 **The X25519 field arithmetic is formally verified, and is not ours.** It comes from [`fiat-crypto`](https://github.com/mit-plv/fiat-crypto) — generated from Coq proofs by MIT PLV, the same pipeline BoringSSL uses — called unmodified from a pinned submodule.
 
 **Be precise about the split.** What is proven is the field arithmetic. The Montgomery ladder and the inversion built on it are **ours and are not proven**; they are checked against RFC 7748's vectors and against two independent implementations across hundreds of random agreements per run. That split is deliberate: the ladder is short and public, while field arithmetic is where subtle bugs live — and the one bug this project actually shipped, an `fe_sub` biased by `p` instead of `2p`, was in the half that is now verified.
 
-**Hardware acceleration is a supported seam.** `code/protocol/backend.rs` lets you put any subset of X25519, SHA-256, AES-CTR and AES-CCM onto silicon, per primitive, with a software default for the rest. The motive is side-channel resistance and key custody rather than speed. **But X25519 acceleration is rare** — of nine parts surveyed in `docs/HARDWARE-BACKENDS.md`, exactly one accelerates Curve25519; most "ECC accelerators" are NIST-curve only. Check your specific part.
+**Hardware acceleration fits the same seam.** A consumer's `Crypto` implementation can put any subset of the primitives onto silicon and forward the rest to its library. The motive is side-channel resistance and key custody rather than speed. **But X25519 acceleration is rare** — of nine parts surveyed in `docs/HARDWARE-BACKENDS.md`, exactly one accelerates Curve25519; most "ECC accelerators" are NIST-curve only. Check your specific part.
 
 ## Clean-room
 

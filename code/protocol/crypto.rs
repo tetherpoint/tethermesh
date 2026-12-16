@@ -48,6 +48,7 @@ pub const DEFAULT_KEY: [u8; 16] = [
     0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01,
 ];
 
+#[cfg(any(feature = "reference-crypto", kani))]
 const SBOX: [u8; 256] = [
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -74,11 +75,13 @@ const SBOX: [u8; 256] = [
 /// crate level and a proof the compiler cannot see is not a proof it will
 /// accept — and an unreachable `0` is a better failure than a panic on a
 /// device parsing hostile input.
+#[cfg(any(feature = "reference-crypto", kani))]
 fn sbox(b: u8) -> u8 {
     at(&SBOX, b as usize)
 }
 
 /// Multiply by x in GF(2^8) with the AES reduction polynomial.
+#[cfg(any(feature = "reference-crypto", kani))]
 fn xtime(b: u8) -> u8 {
     let shifted = b.wrapping_shl(1);
     if b & 0x80 != 0 {
@@ -117,16 +120,19 @@ fn set(a: &mut [u8], i: usize, v: u8) {
 }
 
 #[inline]
+#[cfg(any(feature = "reference-crypto", kani))]
 const fn idx(col: usize, row: usize) -> usize {
     col.wrapping_mul(4).wrapping_add(row)
 }
 
 /// An expanded AES-128 key schedule.
 #[derive(Clone)]
+#[cfg(any(feature = "reference-crypto", kani))]
 pub struct Aes128 {
     round_keys: [[u8; BLOCK]; 11],
 }
 
+#[cfg(any(feature = "reference-crypto", kani))]
 impl Aes128 {
     /// Expand a 128-bit key.
     #[must_use]
@@ -256,6 +262,7 @@ pub fn nonce(packet_id: u32, from: u32, extra_nonce: u32) -> [u8; BLOCK] {
 /// Encryption and decryption are the same call. The counter block starts at
 /// `nonce` and increments as a **128-bit big-endian integer**, which is the
 /// behaviour confirmed by decrypting captured frames that span two blocks.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ctr_apply(key: &[u8; BLOCK], nonce: &[u8; BLOCK], data: &mut [u8]) {
     let aes = Aes128::new(key);
     let mut counter = *nonce;
@@ -342,10 +349,12 @@ pub fn expand_psk(stored: &[u8]) -> Option<Psk> {
 /// the key — measured, not assumed. Truncating it to 128 bits is the obvious
 /// wrong guess and produces a tag that never verifies.
 #[derive(Clone)]
+#[cfg(any(feature = "reference-crypto", kani))]
 pub struct Aes256 {
     round_keys: [[u8; BLOCK]; 15],
 }
 
+#[cfg(any(feature = "reference-crypto", kani))]
 impl Aes256 {
     /// Expand a 256-bit key.
     ///
@@ -425,6 +434,7 @@ pub enum CcmError {
 }
 
 /// Whether `len` is a tag length CCM defines.
+#[cfg(any(feature = "reference-crypto", kani))]
 const fn tag_len_ok(len: usize) -> bool {
     len >= 4 && len <= BLOCK && len % 2 == 0
 }
@@ -435,6 +445,7 @@ pub const CCM_TAG_LEN: usize = 8;
 /// Nonce length used by Meshtastic direct messages, in bytes.
 pub const CCM_NONCE_LEN: usize = 13;
 
+#[cfg(any(feature = "reference-crypto", kani))]
 fn ccm_blocks(nonce: &[u8], msg_len: usize, tag_len: usize, has_aad: bool) -> Result<([u8; BLOCK], [u8; BLOCK]), CcmError> {
     if nonce.len() != CCM_NONCE_LEN {
         return Err(CcmError::BadNonce);
@@ -464,6 +475,7 @@ fn ccm_blocks(nonce: &[u8], msg_len: usize, tag_len: usize, has_aad: bool) -> Re
     Ok((b0, a0))
 }
 
+#[cfg(any(feature = "reference-crypto", kani))]
 fn cbc_mac(aes: &Aes256, b0: &[u8; BLOCK], aad: &[u8], plaintext: &[u8]) -> [u8; BLOCK] {
     let mut x = *b0;
     aes.encrypt_block(&mut x);
@@ -512,6 +524,7 @@ fn cbc_mac(aes: &Aes256, b0: &[u8; BLOCK], aad: &[u8], plaintext: &[u8]) -> [u8;
     x
 }
 
+#[cfg(any(feature = "reference-crypto", kani))]
 fn ctr_xor(aes: &Aes256, a0: &[u8; BLOCK], data: &mut [u8]) {
     let mut counter: u16 = 1;
     for chunk in data.chunks_mut(BLOCK) {
@@ -540,6 +553,7 @@ fn ctr_xor(aes: &Aes256, a0: &[u8; BLOCK], data: &mut [u8]) {
 /// # Errors
 ///
 /// [`CcmError::BadTagLen`] for a tag length CCM does not define.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_encrypt_in_place_detached(
     key: &[u8; 32],
     nonce: &[u8; CCM_NONCE_LEN],
@@ -580,6 +594,7 @@ pub fn ccm_encrypt_in_place_detached(
 ///
 /// [`CcmError::BadTagLen`] for a tag length CCM does not define,
 /// [`CcmError::Unauthentic`] for a tag that does not verify.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_decrypt_in_place_detached(
     key: &[u8; 32],
     nonce: &[u8; CCM_NONCE_LEN],
@@ -620,6 +635,7 @@ pub fn ccm_decrypt_in_place_detached(
 ///
 /// [`CcmError`] on a short buffer, a bad nonce, an undefined tag length, or a
 /// tag mismatch.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_decrypt_in_place(
     key: &[u8; 32],
     nonce: &[u8],
@@ -636,6 +652,7 @@ pub fn ccm_decrypt_in_place(
 ///
 /// [`CcmError`] on a short buffer, a bad nonce, an undefined tag length, or a
 /// tag that does not verify.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_decrypt_in_place_aad(
     key: &[u8; 32],
     nonce: &[u8],
@@ -666,6 +683,7 @@ pub fn ccm_decrypt_in_place_aad(
 /// # Errors
 ///
 /// [`CcmError`] on a short buffer, a bad nonce or an undefined tag length.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_encrypt_in_place(
     key: &[u8; 32],
     nonce: &[u8],
@@ -682,6 +700,7 @@ pub fn ccm_encrypt_in_place(
 /// # Errors
 ///
 /// [`CcmError`] on a short buffer, a bad nonce or an undefined tag length.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn ccm_encrypt_in_place_aad(
     key: &[u8; 32],
     nonce: &[u8],

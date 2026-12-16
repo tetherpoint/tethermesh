@@ -149,25 +149,27 @@ So a key can be placed in OTP and made unreadable to every later boot stage, inc
 
 ## How the seam is used
 
-Every method on the `Crypto` trait has a software default, so a backend implements only what its part covers. Accelerating one primitive really is a short `impl` with one method:
+This library ships no cryptography (owner, 2026-12-16): the consumer implements every method of the `Crypto` trait, and `docs/CRYPTO-REQUIREMENTS.md` states what each must do. A part that accelerates only some primitives forwards the rest to the consumer's library of choice:
 
 ```rust
 use tethermesh::backend::{Crypto, Error};
 
-struct MyPart;
+struct MyPart { lib: MyLibrary }
 
 impl Crypto for MyPart {
     fn sha256(&self, data: &[u8]) -> Result<[u8; 32], Error> {
         my_hardware_digest(data).ok_or(Error::Hardware)
     }
+    // x25519, public_key, sha512, aes128_ctr_apply_keystream, both CCM
+    // directions, xeddsa_verify and xeddsa_sign forward to self.lib.
 }
 ```
 
-Everything else — X25519, SHA-512, AES-CTR, both CCM directions, XEdDSA verification and signing — falls through to the portable implementation unchanged. `tests/host_unit/main.rs::overriding_one_primitive_leaves_the_others_alone` is that guarantee as a test, and it has been seen red.
+`tests/host_unit/main.rs::a_backend_overriding_one_primitive_forwards_the_rest_unchanged` is that shape as a test, forwarding to the reference. Until 2026-12-16 every method had a default over this crate's hand-written code; those defaults are gone, because a default is crypto shipped to every consumer.
 
-The trait's methods take the forms widely used crypto libraries share — a whole digest, a keystream applied in place, an AEAD with a detached tag, verify and sign over one message — rather than copying any one library's API, because which provider implementations run is still undecided (`docs/CRYPTO-DEPENDENCY.md`). A provider over a vetted library or a hardware engine is then a thin adapter. `tests/host_unit/provider.rs` is one, built on third-party crates the tests already had. Frames, the groups bundle, packet signatures and the C API reach crypto only through the trait, and a provider that fails every call is how the tests show none of them bypasses it.
+The trait's methods take the forms widely used crypto libraries share — a whole digest, a keystream applied in place, an AEAD with a detached tag, verify and sign over one message — rather than copying any one library's API, so a provider over a vetted library or a hardware engine is a thin adapter. `tests/host_unit/provider.rs` is one, built on third-party crates the tests already had. Frames, the groups bundle, packet signatures and the C API reach crypto only through the trait, and a provider that fails every call is how the tests show none of them bypasses it. The C API takes the same operations as a `tm_crypto_t` table of function pointers.
 
-Use `backend::Software` to state explicitly that no accelerator is in play, rather than leaving it implicit.
+`backend::Software`, over the hand-written code, is the reference the tests check against; it is built only with the `reference-crypto` feature and is never a consumer's provider.
 
 ## Two things the seam learned from these parts
 

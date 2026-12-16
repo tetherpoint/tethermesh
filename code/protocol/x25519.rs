@@ -69,7 +69,7 @@
 //! than the language supports.
 
 /// Length of a scalar, a public key, and a shared secret.
-pub const KEY_LEN: usize = 32;
+pub const KEY_LEN: usize = crate::backend::KEY_LEN;
 
 use fiat_crypto::curve25519_64 as f;
 

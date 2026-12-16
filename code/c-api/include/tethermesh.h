@@ -86,7 +86,7 @@ typedef struct tm_outbox_t tm_outbox_t;
  otherwise silent and produces symptoms attributable to anything at all;
  four bytes to make it impossible is a trade worth taking every time.
  */
-#define TM_ABI_VERSION 9
+#define TM_ABI_VERSION 10
 
 /*
  Status codes, defined once so the ABI and its tests cannot disagree.
@@ -162,6 +162,50 @@ typedef struct tm_outbox_t tm_outbox_t;
  */
 #define TM_E_RESERVED_PORTNUM -9
 
+/*
+ The consumer's crypto (a [`TmCrypto`] function) failed or is missing:
+ a hardware fault, an operation it does not support, or a null function
+ pointer. Says nothing about the input; a bad tag or a small-order key keeps
+ its own code.
+ */
+#define TM_E_CRYPTO -10
+
+/*
+ A consumer crypto function succeeded.
+ */
+#define TM_CRYPTO_OK 0
+
+/*
+ The hardware or library failed: bus fault, timeout, busy. The one failure
+ worth retrying, and never to be returned for a cryptographic verdict.
+ */
+#define TM_CRYPTO_E_HARDWARE -1
+
+/*
+ The function cannot do this operation as asked.
+ */
+#define TM_CRYPTO_E_UNSUPPORTED -2
+
+/*
+ X25519: the peer key is small-order, so the agreement would be zero.
+ */
+#define TM_CRYPTO_E_SMALL_ORDER -3
+
+/*
+ AES-CCM decrypt: the tag did not verify. `buf` must not be used.
+ */
+#define TM_CRYPTO_E_UNAUTHENTIC -4
+
+/*
+ XEdDSA verify: the signature did not verify.
+ */
+#define TM_CRYPTO_E_BAD_SIGNATURE -5
+
+/*
+ AES-CCM: a tag length CCM does not define (it defines 4, 6, ..., 16).
+ */
+#define TM_CRYPTO_E_BAD_TAG_LEN -6
+
 #define TM_SUPPRESSED_NONE 0
 
 #define TM_SUPPRESSED_DUPLICATE 1
@@ -223,6 +267,96 @@ typedef struct tm_rx_t {
    */
   uint8_t suppressed;
 } tm_rx_t;
+
+/*
+ The consumer's cryptography: one function per primitive, and an opaque
+ `ctx` passed back to each.
+
+ Every function returns `TM_CRYPTO_OK` or one of the `TM_CRYPTO_E_*` codes.
+ Lengths are fixed where the protocol fixes them: keys and agreements 32
+ bytes, an AES-128 key and CTR counter block 16, an AES-256 key 32, a CCM
+ nonce 13, digests 32 and 64, signatures and signing randomness 64. A
+ function this build never calls may be null; calling a null one returns
+ `TM_E_CRYPTO` from the library function that needed it.
+
+ Keys are passed as bytes. A key held in hardware and never revealed is
+ expressible in the Rust API (`backend::SecretKey::Slot`), not yet here.
+ */
+typedef struct tm_crypto_t {
+  /*
+   Passed unchanged as the first argument of every function below.
+   */
+  void *ctx;
+  /*
+   X25519 agreement: `out = X25519(private, peer)`, refusing a
+   small-order peer with `TM_CRYPTO_E_SMALL_ORDER`.
+   */
+  int32_t (*x25519)(void *ctx, const uint8_t *private_key, const uint8_t *peer_public, uint8_t *out);
+  /*
+   X25519 public key: `out = X25519(private, 9)`.
+   */
+  int32_t (*public_key)(void *ctx, const uint8_t *private_key, uint8_t *out);
+  /*
+   SHA-256 of `data[..len]` into `out` (32 bytes).
+   */
+  int32_t (*sha256)(void *ctx, const uint8_t *data, size_t len, uint8_t *out);
+  /*
+   SHA-512 of `data[..len]` into `out` (64 bytes).
+   */
+  int32_t (*sha512)(void *ctx, const uint8_t *data, size_t len, uint8_t *out);
+  /*
+   AES-128-CTR keystream applied to `buf[..len]` in place, starting from
+   the 16-byte counter block `iv`, incremented as one big-endian 128-bit
+   integer.
+   */
+  int32_t (*aes128_ctr)(void *ctx, const uint8_t *key, const uint8_t *iv, uint8_t *buf, size_t len);
+  /*
+   AES-256-CCM (RFC 3610, 13-byte nonce) encryption of `buf[..len]` in
+   place, authenticating `aad[..aad_len]`, writing a `tag_len`-byte tag.
+   */
+  int32_t (*aes256_ccm_encrypt)(void *ctx,
+                                const uint8_t *key,
+                                const uint8_t *nonce,
+                                const uint8_t *aad,
+                                size_t aad_len,
+                                uint8_t *buf,
+                                size_t len,
+                                uint8_t *tag,
+                                size_t tag_len);
+  /*
+   AES-256-CCM decryption of `buf[..len]` in place, checking the tag.
+   A tag that does not verify is `TM_CRYPTO_E_UNAUTHENTIC`, never
+   `TM_CRYPTO_E_HARDWARE`.
+   */
+  int32_t (*aes256_ccm_decrypt)(void *ctx,
+                                const uint8_t *key,
+                                const uint8_t *nonce,
+                                const uint8_t *aad,
+                                size_t aad_len,
+                                uint8_t *buf,
+                                size_t len,
+                                const uint8_t *tag,
+                                size_t tag_len);
+  /*
+   XEdDSA verification of `msg[..msg_len]` against an X25519 public key
+   and a 64-byte signature; `TM_CRYPTO_E_BAD_SIGNATURE` if it fails.
+   */
+  int32_t (*xeddsa_verify)(void *ctx,
+                           const uint8_t *public_key,
+                           const uint8_t *msg,
+                           size_t msg_len,
+                           const uint8_t *signature);
+  /*
+   XEdDSA signature over `msg[..msg_len]` with an X25519 private key and
+   64 fresh random bytes, into `signature_out` (64 bytes).
+   */
+  int32_t (*xeddsa_sign)(void *ctx,
+                         const uint8_t *private_key,
+                         const uint8_t *msg,
+                         size_t msg_len,
+                         const uint8_t *random,
+                         uint8_t *signature_out);
+} tm_crypto_t;
 
 /*
  What a node publishes about itself: the fields of a `User`.
@@ -470,7 +604,8 @@ int32_t tm_rx_observe(tm_ctx_t *ctx,
  need different inputs: routing needs the header alone, decryption needs a
  key. Keeping them apart is what lets a relay work without one.
  */
-int32_t tm_frame_decrypt(uint8_t *frame_ptr,
+int32_t tm_frame_decrypt(const struct tm_crypto_t *crypto,
+                         uint8_t *frame_ptr,
                          size_t frame_len,
                          const struct tm_key_t *key,
                          const uint8_t **payload_out,
@@ -495,7 +630,8 @@ int32_t tm_frame_decrypt(uint8_t *frame_ptr,
 
  Returns the frame length, or negative on error.
  */
-int32_t tm_text_encode(uint32_t from,
+int32_t tm_text_encode(const struct tm_crypto_t *crypto,
+                       uint32_t from,
                        uint32_t to,
                        uint32_t id,
                        uint8_t hop_limit,
@@ -535,7 +671,8 @@ int32_t tm_text_encode(uint32_t from,
 
  Returns the frame length, or negative on error.
  */
-int32_t tm_extension_encode(uint32_t from,
+int32_t tm_extension_encode(const struct tm_crypto_t *crypto,
+                            uint32_t from,
                             uint32_t to,
                             uint32_t id,
                             uint8_t hop_limit,
@@ -694,7 +831,8 @@ int32_t tm_wants_ack(const uint8_t *frame_ptr, size_t frame_len, uint32_t our_no
  `want_ack` is deliberately not set on it. Acknowledging an acknowledgement
  spends shared airtime for no delivery benefit.
  */
-int32_t tm_ack_encode(uint32_t from,
+int32_t tm_ack_encode(const struct tm_crypto_t *crypto,
+                      uint32_t from,
                       uint32_t to,
                       uint32_t id,
                       uint32_t request_id,
@@ -729,7 +867,8 @@ int32_t tm_ack_encode(uint32_t from,
  is the seam for a private key
  that never becomes addressable at all.
  */
-int32_t tm_x25519_public(const uint8_t *private_key,
+int32_t tm_x25519_public(const struct tm_crypto_t *crypto,
+                         const uint8_t *private_key,
                          size_t private_len,
                          uint8_t *out,
                          size_t out_cap);
@@ -750,7 +889,8 @@ int32_t tm_x25519_public(const uint8_t *private_key,
  truncation of the relaying node's number, corroborated on captured traffic
  for three separate nodes.
  */
-int32_t tm_nodeinfo_encode(uint32_t from,
+int32_t tm_nodeinfo_encode(const struct tm_crypto_t *crypto,
+                           uint32_t from,
                            uint32_t to,
                            uint32_t id,
                            uint8_t hop_limit,
@@ -775,7 +915,8 @@ int32_t tm_nodeinfo_encode(uint32_t from,
  while opening a frame is cheap. Keeping them apart lets a caller agree once
  per peer and keep the result, rather than paying for a ladder per frame.
  */
-int32_t tm_pki_agree(const uint8_t *private_key,
+int32_t tm_pki_agree(const struct tm_crypto_t *crypto,
+                     const uint8_t *private_key,
                      size_t private_len,
                      const uint8_t *peer_public,
                      size_t peer_public_len,
@@ -808,7 +949,8 @@ int32_t tm_is_pki(const uint8_t *frame, size_t frame_len);
  with the nonce built as `packet_id(LE) || extra_nonce || from(LE) || 0x00`.
  `extra_nonce` travels at the *end* of the payload, not with the header.
  */
-int32_t tm_pki_decrypt(uint8_t *frame,
+int32_t tm_pki_decrypt(const struct tm_crypto_t *crypto,
+                       uint8_t *frame,
                        size_t frame_len,
                        const struct tm_pki_key_t *key,
                        const uint8_t **payload,
@@ -824,7 +966,8 @@ int32_t tm_pki_decrypt(uint8_t *frame,
  The channel hash is forced to `0x00`, which is what marks the frame as PKI
  on the wire; there is no channel key involved and no channel to name.
  */
-int32_t tm_pki_encode(uint32_t from,
+int32_t tm_pki_encode(const struct tm_crypto_t *crypto,
+                      uint32_t from,
                       uint32_t to,
                       uint32_t id,
                       uint8_t hop_limit,

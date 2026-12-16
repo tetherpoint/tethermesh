@@ -33,7 +33,9 @@
 //! attacker who deduces one plaintext can reuse the `(packet_id, sender)`
 //! pair. Treat a decoded frame as attacker-controlled input all the way up.
 
-use crate::backend::{self, Crypto, Software};
+use crate::backend::{self, Crypto};
+#[cfg(any(feature = "reference-crypto", kani))]
+use crate::backend::Software;
 use crate::crypto::{nonce, BLOCK};
 use crate::header::{Header, HEADER_LEN};
 
@@ -74,6 +76,7 @@ pub enum Error {
 ///
 /// [`Error::PayloadTooLong`] above [`MAX_PAYLOAD`], [`Error::BufferTooSmall`]
 /// if `out` cannot hold header plus payload.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn encode(
     header: &Header,
     plaintext: &[u8],
@@ -84,11 +87,12 @@ pub fn encode(
     encode_with(&Software, header, plaintext, key, extra_nonce, out)
 }
 
-/// [`encode`], with the keystream applied by `crypto`.
+/// `encode`, with the keystream applied by `crypto`.
+/// (`encode` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
-/// As [`encode`], and [`Error::Crypto`] for a provider failure.
+/// As `encode`, and [`Error::Crypto`] for a provider failure.
 pub fn encode_with(
     crypto: &(impl Crypto + ?Sized),
     header: &Header,
@@ -132,6 +136,7 @@ pub fn encode_with(
 ///
 /// [`Error::PayloadTooLong`] above `max_payload`, [`Error::BufferTooSmall`]
 /// if `out` cannot hold header plus payload.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn encode_bounded(
     header: &Header,
     plaintext: &[u8],
@@ -143,11 +148,12 @@ pub fn encode_bounded(
     encode_bounded_with(&Software, header, plaintext, key, extra_nonce, max_payload, out)
 }
 
-/// [`encode_bounded`], with the keystream applied by `crypto`.
+/// `encode_bounded`, with the keystream applied by `crypto`.
+/// (`encode_bounded` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
-/// As [`encode_bounded`], and [`Error::Crypto`] for a provider failure.
+/// As `encode_bounded`, and [`Error::Crypto`] for a provider failure.
 pub fn encode_bounded_with(
     crypto: &(impl Crypto + ?Sized),
     header: &Header,
@@ -193,6 +199,7 @@ pub fn encode_bounded_with(
 /// # Errors
 ///
 /// [`Error::TooShort`] if the input cannot hold a header.
+#[cfg(any(feature = "reference-crypto", kani))]
 pub fn decode_in_place<'a>(
     frame: &'a mut [u8],
     key: &[u8; BLOCK],
@@ -201,11 +208,12 @@ pub fn decode_in_place<'a>(
     decode_in_place_with(&Software, frame, key, extra_nonce)
 }
 
-/// [`decode_in_place`], with the keystream applied by `crypto`.
+/// `decode_in_place`, with the keystream applied by `crypto`.
+/// (`decode_in_place` itself runs the reference crypto and is built for tests only.)
 ///
 /// # Errors
 ///
-/// As [`decode_in_place`], and [`Error::Crypto`] for a provider failure.
+/// As `decode_in_place`, and [`Error::Crypto`] for a provider failure.
 pub fn decode_in_place_with<'a>(
     crypto: &(impl Crypto + ?Sized),
     frame: &'a mut [u8],

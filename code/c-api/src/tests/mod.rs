@@ -28,6 +28,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use super::*;
+use crate::reference::REFERENCE;
 use tethermesh::sha256::sha256;
 use tethermesh::delivery::acknowledgement;
 use tethermesh::message::PortNum;
@@ -175,7 +176,7 @@ fn tm_x25519_public_matches_the_rfc_7748_vector() {
         0xaa, 0x9b, 0x4e, 0x6a,
     ];
     let mut out = [0u8; 32];
-    let rc = unsafe { tm_x25519_public(private.as_ptr(), private.len(), out.as_mut_ptr(), 32) };
+    let rc = unsafe { tm_x25519_public(&REFERENCE, private.as_ptr(), private.len(), out.as_mut_ptr(), 32) };
     assert_eq!(rc, TM_OK);
     assert_eq!(out, expected, "shim disagrees with RFC 7748");
 }
@@ -191,7 +192,7 @@ fn tm_x25519_public_refuses_a_key_that_is_not_32_bytes() {
     let short = [0x11u8; 16];
     let mut out = [0u8; 32];
     assert_eq!(
-        unsafe { tm_x25519_public(short.as_ptr(), short.len(), out.as_mut_ptr(), 32) },
+        unsafe { tm_x25519_public(&REFERENCE, short.as_ptr(), short.len(), out.as_mut_ptr(), 32) },
         TM_E_BAD_KEY_LEN,
     );
     assert_eq!(out, [0u8; 32], "must not have written a partial answer");
@@ -199,7 +200,7 @@ fn tm_x25519_public_refuses_a_key_that_is_not_32_bytes() {
     // And an output buffer too small is short, not a silent partial write.
     let full = [0x11u8; 32];
     assert_eq!(
-        unsafe { tm_x25519_public(full.as_ptr(), full.len(), out.as_mut_ptr(), 31) },
+        unsafe { tm_x25519_public(&REFERENCE, full.as_ptr(), full.len(), out.as_mut_ptr(), 31) },
         TM_E_SHORT,
     );
 }
@@ -236,7 +237,7 @@ fn tm_nodeinfo_encode_round_trips_and_carries_the_public_key() {
 
     let mut out = [0u8; 256];
     let n = unsafe {
-        tm_nodeinfo_encode(
+        tm_nodeinfo_encode(&REFERENCE, 
             0x7e57_01a1,
             0xFFFF_FFFF,
             0x0bad_c0de,
@@ -300,7 +301,7 @@ fn a_nodeinfo_without_a_public_key_omits_the_field_rather_than_faking_one() {
     };
     let mut out = [0u8; 256];
     let n = unsafe {
-        tm_nodeinfo_encode(
+        tm_nodeinfo_encode(&REFERENCE, 
             0x7e57_01a1, 0xFFFF_FFFF, 1, 3, 0x08, 0,
             &key, &user, out.as_mut_ptr(), out.len(),
         )
@@ -373,7 +374,7 @@ fn tm_pki_decrypt_opens_a_real_captured_direct_message() {
     let mut payload: *const u8 = core::ptr::null();
     let mut payload_len: usize = 0;
     let rc = unsafe {
-        tm_pki_decrypt(frame.as_mut_ptr(), frame.len(), &key, &mut payload, &mut payload_len)
+        tm_pki_decrypt(&REFERENCE, frame.as_mut_ptr(), frame.len(), &key, &mut payload, &mut payload_len)
     };
     assert_eq!(rc, TM_OK, "a genuine message must open");
 
@@ -400,7 +401,7 @@ fn tm_pki_decrypt_refuses_a_tampered_message() {
         let mut payload_len: usize = 0;
         assert_eq!(
             unsafe {
-                tm_pki_decrypt(frame.as_mut_ptr(), frame.len(), &key, &mut payload, &mut payload_len)
+                tm_pki_decrypt(&REFERENCE, frame.as_mut_ptr(), frame.len(), &key, &mut payload, &mut payload_len)
             },
             TM_E_UNAUTHENTIC,
             "flipping payload byte {flip} must fail the tag"
@@ -413,7 +414,7 @@ fn tm_pki_decrypt_refuses_a_tampered_message() {
     let mut payload_len: usize = 0;
     assert_eq!(
         unsafe {
-            tm_pki_decrypt(frame.as_mut_ptr(), frame.len(), &wrong, &mut payload, &mut payload_len)
+            tm_pki_decrypt(&REFERENCE, frame.as_mut_ptr(), frame.len(), &wrong, &mut payload, &mut payload_len)
         },
         TM_E_UNAUTHENTIC,
     );
@@ -436,14 +437,14 @@ fn tm_pki_agree_is_symmetric_over_the_rfc_7748_pair() {
     let mut a_pub = [0u8; 32];
     let mut b_pub = [0u8; 32];
     assert_eq!(
-        unsafe { tm_x25519_public(a_priv.as_ptr(), 32, a_pub.as_mut_ptr(), 32) }, TM_OK);
+        unsafe { tm_x25519_public(&REFERENCE, a_priv.as_ptr(), 32, a_pub.as_mut_ptr(), 32) }, TM_OK);
     assert_eq!(
-        unsafe { tm_x25519_public(b_priv.as_ptr(), 32, b_pub.as_mut_ptr(), 32) }, TM_OK);
+        unsafe { tm_x25519_public(&REFERENCE, b_priv.as_ptr(), 32, b_pub.as_mut_ptr(), 32) }, TM_OK);
 
     let mut ka = TmPkiKey { bytes: [0u8; 32] };
     let mut kb = TmPkiKey { bytes: [0u8; 32] };
-    assert_eq!(unsafe { tm_pki_agree(a_priv.as_ptr(), 32, b_pub.as_ptr(), 32, &mut ka) }, TM_OK);
-    assert_eq!(unsafe { tm_pki_agree(b_priv.as_ptr(), 32, a_pub.as_ptr(), 32, &mut kb) }, TM_OK);
+    assert_eq!(unsafe { tm_pki_agree(&REFERENCE, a_priv.as_ptr(), 32, b_pub.as_ptr(), 32, &mut ka) }, TM_OK);
+    assert_eq!(unsafe { tm_pki_agree(&REFERENCE, b_priv.as_ptr(), 32, a_pub.as_ptr(), 32, &mut kb) }, TM_OK);
     assert_eq!(ka.bytes, kb.bytes, "both sides must agree the same key");
 
     // And it is SHA-256 of RFC 7748's published shared secret K, not of
@@ -464,14 +465,14 @@ fn tm_pki_agree_refuses_a_small_order_peer_key() {
     // u = 0 drives the shared secret to zero regardless of the private key.
     let zero = [0u8; 32];
     assert_eq!(
-        unsafe { tm_pki_agree(priv_k.as_ptr(), 32, zero.as_ptr(), 32, &mut out) },
+        unsafe { tm_pki_agree(&REFERENCE, priv_k.as_ptr(), 32, zero.as_ptr(), 32, &mut out) },
         TM_E_SMALL_ORDER,
     );
     assert_eq!(out.bytes, [0xAAu8; 32], "must not have written a key");
 
     // A wrong length is a different failure and must not be conflated.
     assert_eq!(
-        unsafe { tm_pki_agree(priv_k.as_ptr(), 16, zero.as_ptr(), 32, &mut out) },
+        unsafe { tm_pki_agree(&REFERENCE, priv_k.as_ptr(), 16, zero.as_ptr(), 32, &mut out) },
         TM_E_BAD_KEY_LEN,
     );
 }
@@ -483,7 +484,7 @@ fn tm_pki_encode_round_trips_through_tm_pki_decrypt() {
     let text = b"abi-round-trip";
     let mut out = [0u8; 256];
     let n = unsafe {
-        tm_pki_encode(
+        tm_pki_encode(&REFERENCE, 
             0x3280_70b9, 0x3369_e764, 0x0bad_1234, 3, 1, &key, 0x5200_0d21, 1,
             text.as_ptr(), text.len(), out.as_mut_ptr(), out.len(),
         )
@@ -502,13 +503,48 @@ fn tm_pki_encode_round_trips_through_tm_pki_decrypt() {
     let mut payload_len: usize = 0;
     assert_eq!(
         unsafe {
-            tm_pki_decrypt(out.as_mut_ptr(), n, &key, &mut payload, &mut payload_len)
+            tm_pki_decrypt(&REFERENCE, out.as_mut_ptr(), n, &key, &mut payload, &mut payload_len)
         },
         TM_OK,
     );
     let plain = unsafe { slice::from_raw_parts(payload, payload_len) };
     let data = Data::decode(plain).expect("Data");
     assert_eq!(data.payload, text);
+}
+
+/// The library ships no crypto: every function that needs it takes the
+/// consumer's table. A null table is TM_E_ARG; a table whose function is
+/// missing is TM_E_CRYPTO, never a success and never another code.
+#[test]
+fn every_function_needing_crypto_refuses_a_null_or_empty_table() {
+    use crate::reference::EMPTY;
+    let mut key = TmKey { bytes: [0u8; 16] };
+    assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
+    let mut out = [0u8; 128];
+    let text = |c: *const TmCrypto, out: &mut [u8; 128]| unsafe {
+        tm_text_encode(c, 1, 0xFFFF_FFFF, 2, 3, 0x08, 0, &key, b"hi".as_ptr(), 2, out.as_mut_ptr(), out.len())
+    };
+    assert_eq!(text(core::ptr::null(), &mut out), TM_E_ARG);
+    assert_eq!(text(&EMPTY, &mut out), TM_E_CRYPTO);
+
+    let n = usize::try_from(text(&REFERENCE, &mut out)).unwrap();
+    let mut p: *const u8 = core::ptr::null();
+    let mut plen = 0usize;
+    assert_eq!(unsafe { tm_frame_decrypt(&EMPTY, out.as_mut_ptr(), n, &key, &mut p, &mut plen) }, TM_E_CRYPTO);
+    assert_eq!(unsafe { tm_frame_decrypt(core::ptr::null(), out.as_mut_ptr(), n, &key, &mut p, &mut plen) }, TM_E_ARG);
+
+    let private = [7u8; 32];
+    let mut public = [0u8; 32];
+    assert_eq!(unsafe { tm_x25519_public(&EMPTY, private.as_ptr(), 32, public.as_mut_ptr(), 32) }, TM_E_CRYPTO);
+    let mut pki = TmPkiKey { bytes: [0u8; 32] };
+    assert_eq!(unsafe { tm_pki_agree(&EMPTY, private.as_ptr(), 32, private.as_ptr(), 32, &mut pki) }, TM_E_CRYPTO);
+
+    let pki = bench_key();
+    let mut frame = [0u8; 128];
+    assert_eq!(
+        unsafe { tm_pki_encode(&EMPTY, 1, 2, 3, 3, 0, &pki, 9, 1, b"x".as_ptr(), 1, frame.as_mut_ptr(), frame.len()) },
+        TM_E_CRYPTO
+    );
 }
 
 /// A broadcast on a real channel is not a PKI frame, and a runt is neither.
@@ -518,7 +554,7 @@ fn tm_is_pki_and_tm_pki_decrypt_refuse_what_is_not_one() {
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 128];
     let n = unsafe {
-        tm_text_encode(1, 0xFFFF_FFFF, 2, 3, 0x08, 0, &key, b"hi".as_ptr(), 2,
+        tm_text_encode(&REFERENCE, 1, 0xFFFF_FFFF, 2, 3, 0x08, 0, &key, b"hi".as_ptr(), 2,
                        out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -533,7 +569,7 @@ fn tm_is_pki_and_tm_pki_decrypt_refuse_what_is_not_one() {
         let mut runt = [0u8; 32];
         assert_eq!(
             unsafe {
-                tm_pki_decrypt(runt.as_mut_ptr(), len, &pki, &mut payload, &mut payload_len)
+                tm_pki_decrypt(&REFERENCE, runt.as_mut_ptr(), len, &pki, &mut payload, &mut payload_len)
             },
             TM_E_SHORT,
             "a {len}-byte frame must be refused, not parsed"
@@ -569,7 +605,7 @@ fn a_published_nodeinfo_decodes_back_to_the_same_user() {
     };
     let mut out = [0u8; 256];
     let n = unsafe {
-        tm_nodeinfo_encode(0x3280_70b9, 0xFFFF_FFFF, 7, 3, 0x08, 1, &key, &user,
+        tm_nodeinfo_encode(&REFERENCE, 0x3280_70b9, 0xFFFF_FFFF, 7, 3, 0x08, 1, &key, &user,
                            out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -674,7 +710,7 @@ fn every_originating_encoder_stamps_relay_node_with_the_low_byte_of_from() {
     let mut out = [0u8; 256];
 
     let n = unsafe {
-        tm_text_encode(FROM, 0xFFFF_FFFF, 1, 3, 0x08, 0, &key, b"hi".as_ptr(), 2,
+        tm_text_encode(&REFERENCE, FROM, 0xFFFF_FFFF, 1, 3, 0x08, 0, &key, b"hi".as_ptr(), 2,
                        out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -683,7 +719,7 @@ fn every_originating_encoder_stamps_relay_node_with_the_low_byte_of_from() {
     assert_eq!(h.hop_limit, h.hop_start, "an originated frame");
 
     let n = unsafe {
-        tm_ack_encode(FROM, 0x3369_e764, 2, 0xdead, 3, 0x08, &key,
+        tm_ack_encode(&REFERENCE, FROM, 0x3369_e764, 2, 0xdead, 3, 0x08, &key,
                       out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -701,7 +737,7 @@ fn every_originating_encoder_stamps_relay_node_with_the_low_byte_of_from() {
         hw_model: 0, role: 0,
     };
     let n = unsafe {
-        tm_nodeinfo_encode(FROM, 0xFFFF_FFFF, 3, 3, 0x08, 0, &key, &user,
+        tm_nodeinfo_encode(&REFERENCE, FROM, 0xFFFF_FFFF, 3, 3, 0x08, 0, &key, &user,
                            out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -710,7 +746,7 @@ fn every_originating_encoder_stamps_relay_node_with_the_low_byte_of_from() {
 
     let pki = bench_key();
     let n = unsafe {
-        tm_pki_encode(FROM, 0x3369_e764, 4, 3, 0, &pki, 0x1234, 1,
+        tm_pki_encode(&REFERENCE, FROM, 0x3369_e764, 4, 3, 0, &pki, 0x1234, 1,
                       b"x".as_ptr(), 1, out.as_mut_ptr(), out.len())
     };
     assert!(n > 0);
@@ -833,7 +869,7 @@ fn tm_extension_encode_refuses_a_portnum_below_the_private_range() {
 
     for portnum in [0u32, 1, 4, 5, 70, 255] {
         let rc = unsafe {
-            tm_extension_encode(
+            tm_extension_encode(&REFERENCE, 
                 0x7e57_0042, 0xFFFF_FFFF, 1, 3, 0x08, 0, portnum, &key,
                 payload.as_ptr(), payload.len(), out.as_mut_ptr(), out.len(),
             )
@@ -859,7 +895,7 @@ fn tm_extension_encode_round_trips_across_the_private_range() {
     for portnum in [256u32, 300, 511] {
         let mut out = [0u8; 256];
         let n = unsafe {
-            tm_extension_encode(
+            tm_extension_encode(&REFERENCE, 
                 0x7e57_0042, 0xFFFF_FFFF, 0x0bad_c0de, 3, 0x08, 0, portnum, &key,
                 payload.as_ptr(), payload.len(), out.as_mut_ptr(), out.len(),
             )
@@ -886,7 +922,7 @@ fn tm_extension_encode_round_trips_across_the_private_range() {
         let mut pl: *const u8 = core::ptr::null();
         let mut pl_len: usize = 0;
         assert_eq!(
-            unsafe { tm_frame_decrypt(work.as_mut_ptr(), n, &key, &mut pl, &mut pl_len) },
+            unsafe { tm_frame_decrypt(&REFERENCE, work.as_mut_ptr(), n, &key, &mut pl, &mut pl_len) },
             TM_OK
         );
         let mut data = TmData {
@@ -910,7 +946,7 @@ fn tm_extension_encode_separates_a_bad_pointer_from_a_bad_portnum() {
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 256];
     let rc = unsafe {
-        tm_extension_encode(
+        tm_extension_encode(&REFERENCE, 
             1, 2, 3, 3, 0x08, 0, 256, &key,
             core::ptr::null(), 0, out.as_mut_ptr(), out.len(),
         )

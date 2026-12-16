@@ -30,6 +30,18 @@
 //!
 //! `gates/check_rust_rules.sh` checks all three independently of the lints,
 //! because a local `#[allow]` silently defeats a crate-level `deny`.
+//!
+//! # The crypto here is the reference, and the consumer supplies its own
+//!
+//! This crate is the Meshtastic protocol. The cryptography the protocol needs
+//! is named by [`backend::Crypto`] and implemented by the consumer, from a
+//! library or hardware of its choosing; `docs/CRYPTO-REQUIREMENTS.md` states
+//! exactly what each operation must do. The hand-written primitives
+//! (`sha256`, `sha512`, `x25519`, `xeddsa`, and the AES and CCM in
+//! `crypto`) and `backend::Software` exist to check this crate against the
+//! reference implementation and published vectors bit for bit, and are built
+//! only with the `reference-crypto` feature (on for this crate's own tests)
+//! or under Kani. A consumer build never contains them.
 
 #![no_std]
 #![deny(clippy::unwrap_used)]
@@ -66,7 +78,11 @@ pub mod routing;
 
 #[cfg(kani)]
 mod proofs;
+#[cfg(any(feature = "reference-crypto", kani))]
 pub mod sha256;
+#[cfg(any(feature = "reference-crypto", kani))]
 pub mod sha512;
+#[cfg(any(feature = "reference-crypto", kani))]
 pub mod x25519;
+#[cfg(any(feature = "reference-crypto", kani))]
 pub mod xeddsa;

@@ -21,6 +21,12 @@ crate-type = ["rlib"]
 [dependencies]
 tethermesh = { path = "../.." }
 
+[features]
+# The functions that run the core's reference crypto (epoch_key, seal,
+# open_in_place), for tests only; a consumer calls the *_with forms with its
+# own provider. See the core's reference-crypto feature.
+reference-crypto = ["tethermesh/reference-crypto"]
+
 [dev-dependencies]
 # The bench emitter in tests/ builds a whole frame -- header, channel crypto and
 # the Data wrapper -- around a sealed envelope, so it needs the protocol crate
@@ -29,7 +35,10 @@ tethermesh = { path = "../.." }
 # NOT a cycle: tethermesh does not depend on this bundle and must not. docs/SCOPE.md
 # requires a bundle to be "a separate crate the core does not depend on", so
 # that taking the protocol library never means taking the extensions with it.
-tethermesh = { path = "../.." }
+#
+# Both with the reference crypto, which the tests run (see [features]).
+tethermesh = { path = "../..", features = ["reference-crypto"] }
+tethermesh_groups = { path = ".", features = ["reference-crypto"] }
 
 [lints]
 workspace = true

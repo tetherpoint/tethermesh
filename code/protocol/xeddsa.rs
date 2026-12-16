@@ -57,11 +57,11 @@ use crate::x25519::{
 use fiat_crypto::curve25519_64 as f;
 
 /// Length of a signature: the encoded point `R`, then the scalar `s`.
-pub const SIGNATURE_LEN: usize = 64;
+pub const SIGNATURE_LEN: usize = crate::backend::SIGNATURE_LEN;
 /// Length of a public key, a private key and an encoded point.
-pub const KEY_LEN: usize = 32;
+pub const KEY_LEN: usize = crate::backend::KEY_LEN;
 /// Length of the caller-supplied randomness [`sign`] consumes.
-pub const RANDOM_LEN: usize = 64;
+pub const RANDOM_LEN: usize = crate::backend::RANDOM_LEN;
 
 // ── constants, each computed from its definition rather than transcribed ────
 

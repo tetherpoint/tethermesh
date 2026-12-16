@@ -114,6 +114,7 @@ exclude = ["TmCtx", "TmOutbox"]
 
 [export.rename]
 "TmKey"    = "tm_key_t"
+"TmCrypto" = "tm_crypto_t"
 "TmCtx"    = "tm_ctx_t"
 "TmRx"     = "tm_rx_t"
 "TmOutbox" = "tm_outbox_t"
