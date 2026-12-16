@@ -403,6 +403,9 @@ macro_rules! faulty_provider {
             fn aes128_ctr_apply_keystream(&self, k: &[u8; 16], iv: &[u8; 16], b: &mut [u8]) -> Result<(), backend::Error> {
                 Software.aes128_ctr_apply_keystream(k, iv, b)
             }
+            fn aes256_ctr_apply_keystream(&self, k: &[u8; 32], iv: &[u8; 16], b: &mut [u8]) -> Result<(), backend::Error> {
+                Software.aes256_ctr_apply_keystream(k, iv, b)
+            }
             fn xeddsa_verify(&self, p: &[u8; 32], m: &[u8], s: &[u8; 64]) -> Result<(), backend::Error> {
                 Software.xeddsa_verify(p, m, s)
             }

@@ -36,8 +36,65 @@
 use crate::backend::{self, Crypto};
 #[cfg(any(feature = "reference-crypto", kani))]
 use crate::backend::Software;
-use crate::crypto::{nonce, BLOCK};
+use crate::crypto::{nonce, Psk, BLOCK};
 use crate::header::{Header, HEADER_LEN};
+
+/// The key a channel's frames are encrypted under, and so which cipher.
+///
+/// A channel whose PSK is 16 bytes, or a one-byte index, uses AES-128-CTR; one
+/// whose PSK is 32 bytes uses AES-256-CTR with the whole key. Both use the same
+/// nonce. Every frame function takes `impl Into<ChannelKey>`, so a plain
+/// `&[u8; 16]` or `&[u8; 32]` can be passed as it is.
+///
+/// There is deliberately no conversion that shortens a 32-byte key: AES-128
+/// under either half of it does not decrypt a frame from a reference node
+/// (`tests/captures/aes256_channel.json`), and it would do so silently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKey<'a> {
+    /// AES-128-CTR.
+    Aes128(&'a [u8; 16]),
+    /// AES-256-CTR.
+    Aes256(&'a [u8; 32]),
+}
+
+impl<'a> ChannelKey<'a> {
+    /// The key for an expanded PSK, or `None` for a channel without
+    /// encryption, which has no key to give.
+    #[must_use]
+    pub fn from_psk(psk: &'a Psk) -> Option<Self> {
+        match psk {
+            Psk::None => None,
+            Psk::Aes128(k) => Some(Self::Aes128(k)),
+            Psk::Aes256(k) => Some(Self::Aes256(k)),
+        }
+    }
+}
+
+impl<'a> From<&'a [u8; 16]> for ChannelKey<'a> {
+    fn from(key: &'a [u8; 16]) -> Self {
+        Self::Aes128(key)
+    }
+}
+
+impl<'a> From<&'a [u8; 32]> for ChannelKey<'a> {
+    fn from(key: &'a [u8; 32]) -> Self {
+        Self::Aes256(key)
+    }
+}
+
+/// Apply the channel keystream with the cipher the key selects.
+fn apply_keystream(
+    crypto: &(impl Crypto + ?Sized),
+    key: ChannelKey<'_>,
+    iv: &[u8; BLOCK],
+    buf: &mut [u8],
+) -> Result<(), Error> {
+    match key {
+        ChannelKey::Aes128(k) => crypto.aes128_ctr_apply_keystream(k, iv, buf),
+        ChannelKey::Aes256(k) => crypto.aes256_ctr_apply_keystream(k, iv, buf),
+    }
+    .map_err(Error::Crypto)
+}
 
 /// Largest payload the wire carries, per `Constants.DATA_PAYLOAD_LEN`.
 ///
@@ -77,10 +134,10 @@ pub enum Error {
 /// [`Error::PayloadTooLong`] above [`MAX_PAYLOAD`], [`Error::BufferTooSmall`]
 /// if `out` cannot hold header plus payload.
 #[cfg(any(feature = "reference-crypto", kani))]
-pub fn encode(
+pub fn encode<'k>(
     header: &Header,
     plaintext: &[u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
     out: &mut [u8],
 ) -> Result<usize, Error> {
@@ -93,11 +150,11 @@ pub fn encode(
 /// # Errors
 ///
 /// As `encode`, and [`Error::Crypto`] for a provider failure.
-pub fn encode_with(
+pub fn encode_with<'k>(
     crypto: &(impl Crypto + ?Sized),
     header: &Header,
     plaintext: &[u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
     out: &mut [u8],
 ) -> Result<usize, Error> {
@@ -137,10 +194,10 @@ pub fn encode_with(
 /// [`Error::PayloadTooLong`] above `max_payload`, [`Error::BufferTooSmall`]
 /// if `out` cannot hold header plus payload.
 #[cfg(any(feature = "reference-crypto", kani))]
-pub fn encode_bounded(
+pub fn encode_bounded<'k>(
     header: &Header,
     plaintext: &[u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
     max_payload: usize,
     out: &mut [u8],
@@ -154,11 +211,11 @@ pub fn encode_bounded(
 /// # Errors
 ///
 /// As `encode_bounded`, and [`Error::Crypto`] for a provider failure.
-pub fn encode_bounded_with(
+pub fn encode_bounded_with<'k>(
     crypto: &(impl Crypto + ?Sized),
     header: &Header,
     plaintext: &[u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
     max_payload: usize,
     out: &mut [u8],
@@ -182,9 +239,7 @@ pub fn encode_bounded_with(
         *d = *s;
     }
 
-    crypto
-        .aes128_ctr_apply_keystream(key, &nonce(header.id, header.from, extra_nonce), body_dst)
-        .map_err(Error::Crypto)?;
+    apply_keystream(crypto, key.into(), &nonce(header.id, header.from, extra_nonce), body_dst)?;
     Ok(total)
 }
 
@@ -200,9 +255,9 @@ pub fn encode_bounded_with(
 ///
 /// [`Error::TooShort`] if the input cannot hold a header.
 #[cfg(any(feature = "reference-crypto", kani))]
-pub fn decode_in_place<'a>(
+pub fn decode_in_place<'a, 'k>(
     frame: &'a mut [u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
 ) -> Result<(Header, &'a [u8]), Error> {
     decode_in_place_with(&Software, frame, key, extra_nonce)
@@ -214,17 +269,15 @@ pub fn decode_in_place<'a>(
 /// # Errors
 ///
 /// As `decode_in_place`, and [`Error::Crypto`] for a provider failure.
-pub fn decode_in_place_with<'a>(
+pub fn decode_in_place_with<'a, 'k>(
     crypto: &(impl Crypto + ?Sized),
     frame: &'a mut [u8],
-    key: &[u8; BLOCK],
+    key: impl Into<ChannelKey<'k>>,
     extra_nonce: u32,
 ) -> Result<(Header, &'a [u8]), Error> {
     let header = Header::decode(frame).ok_or(Error::TooShort)?;
     let body = frame.get_mut(HEADER_LEN..).ok_or(Error::TooShort)?;
-    crypto
-        .aes128_ctr_apply_keystream(key, &nonce(header.id, header.from, extra_nonce), body)
-        .map_err(Error::Crypto)?;
+    apply_keystream(crypto, key.into(), &nonce(header.id, header.from, extra_nonce), body)?;
     Ok((header, body))
 }
 

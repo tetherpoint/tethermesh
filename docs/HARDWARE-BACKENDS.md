@@ -160,7 +160,7 @@ impl Crypto for MyPart {
     fn sha256(&self, data: &[u8]) -> Result<[u8; 32], Error> {
         my_hardware_digest(data).ok_or(Error::Hardware)
     }
-    // x25519, public_key, sha512, aes128_ctr_apply_keystream, both CCM
+    // x25519, public_key, sha512, both CTR keystreams, both CCM
     // directions, xeddsa_verify and xeddsa_sign forward to self.lib.
 }
 ```

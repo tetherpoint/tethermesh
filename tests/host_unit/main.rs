@@ -40,6 +40,7 @@ use tethermesh::routing::{
 use tethermesh::sha256::{sha256, Sha256};
 use tethermesh::x25519::{public_key, x25519};
 
+mod aes256_channel;
 mod provider;
 mod xeddsa;
 
@@ -2252,6 +2253,9 @@ macro_rules! sha256_only_backend {
             }
             fn aes128_ctr_apply_keystream(&self, k: &[u8; 16], iv: &[u8; 16], b: &mut [u8]) -> Result<(), BackendError> {
                 Software.aes128_ctr_apply_keystream(k, iv, b)
+            }
+            fn aes256_ctr_apply_keystream(&self, k: &[u8; 32], iv: &[u8; 16], b: &mut [u8]) -> Result<(), BackendError> {
+                Software.aes256_ctr_apply_keystream(k, iv, b)
             }
             fn aes256_ccm_encrypt_in_place_detached(&self, k: &[u8; 32], n: &[u8; 13], a: &[u8], b: &mut [u8], t: &mut [u8]) -> Result<(), BackendError> {
                 Software.aes256_ccm_encrypt_in_place_detached(k, n, a, b, t)

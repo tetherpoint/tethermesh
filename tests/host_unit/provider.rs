@@ -38,6 +38,7 @@ use tethermesh::message::PortNum;
 use super::{hex_to_bytes, on_air_frames_with_plaintext};
 
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
+type Aes256Ctr = ctr::Ctr128BE<aes::Aes256>;
 type Aes256Ccm8 = ccm::Ccm<aes::Aes256, U8, U13>;
 
 /// The third-party provider. It supports the 8-byte CCM tag Meshtastic direct
@@ -70,6 +71,11 @@ impl Crypto for ThirdParty {
 
     fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
         Aes128Ctr::new(key.into(), iv.into()).apply_keystream(buffer);
+        Ok(())
+    }
+
+    fn aes256_ctr_apply_keystream(&self, key: &[u8; 32], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
+        Aes256Ctr::new(key.into(), iv.into()).apply_keystream(buffer);
         Ok(())
     }
 
@@ -322,6 +328,9 @@ impl Crypto for Failing {
         Err(Error::Hardware)
     }
     fn aes128_ctr_apply_keystream(&self, _: &[u8; 16], _: &[u8; 16], _: &mut [u8]) -> Result<(), Error> {
+        Err(Error::Hardware)
+    }
+    fn aes256_ctr_apply_keystream(&self, _: &[u8; 32], _: &[u8; 16], _: &mut [u8]) -> Result<(), Error> {
         Err(Error::Hardware)
     }
     fn aes256_ccm_encrypt_in_place_detached(&self, _: &[u8; 32], _: &[u8; CCM_NONCE_LEN], _: &[u8], _: &mut [u8], _: &mut [u8]) -> Result<(), Error> {

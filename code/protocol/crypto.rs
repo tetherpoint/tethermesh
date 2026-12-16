@@ -265,10 +265,29 @@ pub fn nonce(packet_id: u32, from: u32, extra_nonce: u32) -> [u8; BLOCK] {
 #[cfg(any(feature = "reference-crypto", kani))]
 pub fn ctr_apply(key: &[u8; BLOCK], nonce: &[u8; BLOCK], data: &mut [u8]) {
     let aes = Aes128::new(key);
+    ctr_with(|b| aes.encrypt_block(b), nonce, data);
+}
+
+/// Apply AES-256-CTR in place: the channel cipher when the channel's PSK is 32
+/// bytes.
+///
+/// Same nonce, same big-endian counter as [`ctr_apply`]; only the block cipher
+/// differs. Observed on 2026-12-16 against both pinned reference builds
+/// (`tests/captures/aes256_channel.json`): a 32-byte PSK encrypts under
+/// AES-256 with the whole key, and AES-128 under either half of it does not
+/// decrypt the frame.
+#[cfg(any(feature = "reference-crypto", kani))]
+pub fn ctr256_apply(key: &[u8; 32], nonce: &[u8; BLOCK], data: &mut [u8]) {
+    let aes = Aes256::new(key);
+    ctr_with(|b| aes.encrypt_block(b), nonce, data);
+}
+
+#[cfg(any(feature = "reference-crypto", kani))]
+fn ctr_with(encrypt: impl Fn(&mut [u8; BLOCK]), nonce: &[u8; BLOCK], data: &mut [u8]) {
     let mut counter = *nonce;
     for chunk in data.chunks_mut(BLOCK) {
         let mut ks = counter;
-        aes.encrypt_block(&mut ks);
+        encrypt(&mut ks);
         for (d, k) in chunk.iter_mut().zip(ks.iter()) {
             *d ^= *k;
         }
@@ -290,7 +309,7 @@ pub enum Psk {
     None,
     /// A 128-bit key.
     Aes128([u8; 16]),
-    /// A 256-bit key. Key expansion for it is not implemented here.
+    /// A 256-bit key: the channel is encrypted with AES-256-CTR.
     Aes256([u8; 32]),
 }
 

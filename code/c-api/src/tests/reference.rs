@@ -76,6 +76,11 @@ unsafe extern "C" fn sha512(_: *mut c_void, data: *const u8, len: usize, out: *m
     code(Software.sha512(bytes(data, len)).map(|v| put(out, &v)))
 }
 
+unsafe extern "C" fn aes256_ctr(_: *mut c_void, key: *const u8, iv: *const u8, buf: *mut u8, len: usize) -> i32 {
+    let b = unsafe { slice::from_raw_parts_mut(buf, len) };
+    code(Software.aes256_ctr_apply_keystream(&arr::<32>(key), &arr::<16>(iv), b))
+}
+
 unsafe extern "C" fn aes128_ctr(_: *mut c_void, key: *const u8, iv: *const u8, buf: *mut u8, len: usize) -> i32 {
     let b = unsafe { slice::from_raw_parts_mut(buf, len) };
     code(Software.aes128_ctr_apply_keystream(&arr::<16>(key), &arr::<16>(iv), b))
@@ -129,6 +134,7 @@ pub(crate) const REFERENCE: TmCrypto = TmCrypto {
     sha256: Some(sha256),
     sha512: Some(sha512),
     aes128_ctr: Some(aes128_ctr),
+    aes256_ctr: Some(aes256_ctr),
     aes256_ccm_encrypt: Some(ccm_encrypt),
     aes256_ccm_decrypt: Some(ccm_decrypt),
     xeddsa_verify: Some(xeddsa_verify),
@@ -144,6 +150,7 @@ pub(crate) const EMPTY: TmCrypto = TmCrypto {
     sha256: None,
     sha512: None,
     aes128_ctr: None,
+    aes256_ctr: None,
     aes256_ccm_encrypt: None,
     aes256_ccm_decrypt: None,
     xeddsa_verify: None,

@@ -265,6 +265,20 @@ pub trait Crypto {
     /// [`Error::Hardware`] for a peripheral or bus failure.
     fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error>;
 
+    /// AES-256-CTR over channel traffic, applied to `buffer` in place: the
+    /// channel cipher when the channel's PSK is 32 bytes.
+    ///
+    /// Same counter block and increment as the AES-128 operation; only the
+    /// block cipher differs. A provider for a node that never joins an AES-256
+    /// channel may return [`Error::Unsupported`], and frames on such a channel
+    /// then fail with that error rather than with wrong plaintext.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Hardware`] for a peripheral or bus failure,
+    /// [`Error::Unsupported`] if the provider has no AES-256-CTR.
+    fn aes256_ctr_apply_keystream(&self, key: &[u8; 32], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error>;
+
     /// AES-256-CCM encryption of `buffer` in place, writing the tag to `tag`.
     ///
     /// `tag.len()` is the tag length: 8 for a Meshtastic direct message.
@@ -440,6 +454,11 @@ impl Crypto for Software {
 
     fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
         crypto::ctr_apply(key, iv, buffer);
+        Ok(())
+    }
+
+    fn aes256_ctr_apply_keystream(&self, key: &[u8; 32], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), Error> {
+        crypto::ctr256_apply(key, iv, buffer);
         Ok(())
     }
 

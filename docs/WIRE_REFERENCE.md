@@ -638,6 +638,10 @@ Seven points are consistent with "accept when `1 ≤ hop_start ≤ 7` and `hop_l
 
 **A one-byte PSK of 2 to 255, not 2 to 10, selects the default key with `n − 1` added to its last byte.** The published reference says so. Both builds were set to indexes 1, 2, 10, 11, 32 and 255, and each time the captured ciphertext decrypted under exactly that key and the header carried the matching channel hash (`tests/captures/psk_index.json`). This is not a 2.8 change, because 2.7.26 behaves identically. **It was a defect here**: `expand_psk` and `tm_key_from_index` refused indexes above 10, so this library could not join a channel a stock node joins. Both now accept every non-zero index, and the PSK paragraph near the top of this document is corrected.
 
+### 32-byte PSK — AES-256-CTR, VERIFIED 2026-12-16
+
+**A 32-byte channel PSK encrypts with AES-256-CTR under the whole key, with the same nonce and the same big-endian counter as AES-128.** Both builds were given a synthetic 32-byte key on the primary channel and sent texts of one, three and eight blocks; every captured ciphertext decrypted under AES-256 with that key, and AES-128 under either half of it decrypted none of them. The node reported the 32 bytes back unchanged, and the channel hash over `LongFast` and all 32 bytes matched the header (`tests/captures/aes256_channel.json`). Not a 2.8 change: 2.7.26 behaves identically. **It was a gap here**: the key was parsed but no operation could use it, and the C API's `tm_key_from_bytes` kept only the first 16 bytes, so a C consumer on such a channel got a wrong key and a wrong channel hash with no error. The provider interface now has an AES-256-CTR operation and `tm_key_t` carries 32 bytes and a length (ABI 11).
+
 ### Authenticated channels (`use_aead`) — VERIFIED, NOT IMPLEMENTED
 
 `ChannelSettings.use_aead` (field 8, new in this pin, experimental and off by default) switches a channel from AES-CTR to **AES-CCM under the same key**. A 2.8.3 node on the default key was captured with it set, and the packet opens under:

@@ -212,7 +212,7 @@ fn tm_x25519_public_refuses_a_key_that_is_not_32_bytes() {
 /// dropped or mangled key looks exactly like a dead link.
 #[test]
 fn tm_nodeinfo_encode_round_trips_and_carries_the_public_key() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
 
     let pubkey = [0xABu8; 32];
@@ -254,7 +254,7 @@ fn tm_nodeinfo_encode_round_trips_and_carries_the_public_key() {
     let n = usize::try_from(n).expect("length");
 
     let buf = out.get_mut(..n).expect("frame");
-    let (header, plain) = frame::decode_in_place(buf, &key.bytes, 0).expect("decode");
+    let (header, plain) = frame::decode_in_place(buf, key.channel_key().expect("a 16 or 32-byte key"), 0).expect("decode");
     assert_eq!(header.from, 0x7e57_01a1);
     assert_eq!(header.to, 0xFFFF_FFFF);
     assert_eq!(header.hop_start, header.hop_limit, "an originated frame");
@@ -281,7 +281,7 @@ fn tm_nodeinfo_encode_round_trips_and_carries_the_public_key() {
 /// a direct message to. Encoding must not invent a key to fill the gap.
 #[test]
 fn a_nodeinfo_without_a_public_key_omits_the_field_rather_than_faking_one() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
 
     let id = b"!7e5701a1";
@@ -309,7 +309,7 @@ fn a_nodeinfo_without_a_public_key_omits_the_field_rather_than_faking_one() {
     assert!(n > 0, "a keyless NodeInfo is still a valid frame: {n}");
     let n = usize::try_from(n).expect("length");
     let buf = out.get_mut(..n).expect("frame");
-    let (_, plain) = frame::decode_in_place(buf, &key.bytes, 0).expect("decode");
+    let (_, plain) = frame::decode_in_place(buf, key.channel_key().expect("a 16 or 32-byte key"), 0).expect("decode");
     let data = Data::decode(plain).expect("Data");
     let profile = User::decode(data.payload).expect("User");
     assert!(profile.public_key.is_empty(), "no key must mean no field");
@@ -518,7 +518,7 @@ fn tm_pki_encode_round_trips_through_tm_pki_decrypt() {
 #[test]
 fn every_function_needing_crypto_refuses_a_null_or_empty_table() {
     use crate::reference::EMPTY;
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 128];
     let text = |c: *const TmCrypto, out: &mut [u8; 128]| unsafe {
@@ -550,7 +550,7 @@ fn every_function_needing_crypto_refuses_a_null_or_empty_table() {
 /// A broadcast on a real channel is not a PKI frame, and a runt is neither.
 #[test]
 fn tm_is_pki_and_tm_pki_decrypt_refuse_what_is_not_one() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 128];
     let n = unsafe {
@@ -587,7 +587,7 @@ fn tm_is_pki_and_tm_pki_decrypt_refuse_what_is_not_one() {
 /// actually matters unchecked.
 #[test]
 fn a_published_nodeinfo_decodes_back_to_the_same_user() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
 
     let pubkey = [0x5Au8; 32];
@@ -611,7 +611,7 @@ fn a_published_nodeinfo_decodes_back_to_the_same_user() {
     assert!(n > 0);
     let n = usize::try_from(n).unwrap();
 
-    let (_, plain) = frame::decode_in_place(&mut out[..n], &key.bytes, 0).expect("decode");
+    let (_, plain) = frame::decode_in_place(&mut out[..n], key.channel_key().expect("a 16 or 32-byte key"), 0).expect("decode");
 
     let mut data = TmData {
         portnum: 0, payload: core::ptr::null(), payload_len: 0,
@@ -705,7 +705,7 @@ fn every_originating_encoder_stamps_relay_node_with_the_low_byte_of_from() {
     const FROM: u32 = 0x3280_70b9;
     const LOW: u8 = 0xb9;
 
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 256];
 
@@ -862,7 +862,7 @@ fn tm_header_peek_refuses_a_runt_rather_than_reading_past_it() {
 /// one regime to the other.
 #[test]
 fn tm_extension_encode_refuses_a_portnum_below_the_private_range() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let payload = b"x";
     let mut out = [0u8; 256];
@@ -888,7 +888,7 @@ fn tm_extension_encode_refuses_a_portnum_below_the_private_range() {
 /// pins both ends of the sanctioned range rather than one interior value.
 #[test]
 fn tm_extension_encode_round_trips_across_the_private_range() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let payload: [u8; 11] = *b"group-seal\x01";
 
@@ -942,7 +942,7 @@ fn tm_extension_encode_round_trips_across_the_private_range() {
 /// "you used a portnum that is not yours".
 #[test]
 fn tm_extension_encode_separates_a_bad_pointer_from_a_bad_portnum() {
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     assert_eq!(unsafe { tm_key_from_index(1, &mut key) }, TM_OK);
     let mut out = [0u8; 256];
     let rc = unsafe {
@@ -994,4 +994,103 @@ fn tm_rx_observe_does_not_relay_a_frame_addressed_to_us() {
     // broadcast as addressed to itself.
     let rx = observe(header::BROADCAST_ADDR, header::BROADCAST_ADDR, 4);
     assert_eq!(rx.relay, 1, "a broadcast is never addressed to us");
+}
+
+/// The last captured row of `aes256_channel.json`: the 120-character text,
+/// eight blocks of keystream, from a 2.7.26 reference node.
+fn aes256_capture() -> ([u8; 32], tethermesh::header::Header, Vec<u8>, Vec<u8>) {
+    let doc = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/captures/aes256_channel.json"
+    ))
+    .expect("aes256_channel.json");
+    let key: [u8; 32] = field_hex(&doc, "key_hex").try_into().expect("32-byte key");
+    let row = &doc[doc.rfind("\"frame\"").expect("a row")..];
+    let num = |name: &str| -> u32 {
+        let at = row.find(&format!("\"{name}\"")).expect("field") + name.len() + 3;
+        row[at..].trim_start().split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+    };
+    let header = tethermesh::header::Header {
+        to: 0xFFFF_FFFF,
+        from: num("from"),
+        id: num("id"),
+        hop_limit: 3,
+        hop_start: 3,
+        channel: num("channel_hash") as u8,
+        ..Default::default()
+    };
+    (key, header, field_hex(row, "ciphertext_hex"), field_hex(row, "plaintext_hex"))
+}
+
+/// A 32-byte channel key through the C API: kept whole, hashed whole, and
+/// decrypting a reference node's frame. Before ABI 11 `tm_key_from_bytes`
+/// kept the first 16 bytes, which decrypts none of these frames.
+#[test]
+fn a_32_byte_channel_key_decrypts_a_reference_nodes_aes256_frame() {
+    let (psk, header, ciphertext, plaintext) = aes256_capture();
+    assert!(ciphertext.len() > 7 * 16, "the multi-block row");
+
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
+    assert_eq!(unsafe { tm_key_from_bytes(psk.as_ptr(), psk.len(), &mut key) }, TM_OK);
+    assert_eq!(key.len, 32);
+    assert_eq!(key.bytes, psk, "all 32 bytes kept");
+    assert_eq!(unsafe { tm_channel_hash(b"LongFast".as_ptr(), 8, &key) }, header.channel);
+
+    let mut frame_bytes = header.encode().to_vec();
+    frame_bytes.extend_from_slice(&ciphertext);
+    let (mut payload, mut payload_len) = (core::ptr::null(), 0usize);
+    let rc = unsafe {
+        tm_frame_decrypt(&REFERENCE, frame_bytes.as_mut_ptr(), frame_bytes.len(), &key, &mut payload, &mut payload_len)
+    };
+    assert_eq!(rc, TM_OK);
+    assert_eq!(unsafe { core::slice::from_raw_parts(payload, payload_len) }, &plaintext[..]);
+
+    // A table without AES-256-CTR refuses rather than guessing a cipher.
+    let no_aes256 = TmCrypto { aes256_ctr: None, ..REFERENCE };
+    let mut again = header.encode().to_vec();
+    again.extend_from_slice(&ciphertext);
+    let rc = unsafe { tm_frame_decrypt(&no_aes256, again.as_mut_ptr(), again.len(), &key, &mut payload, &mut payload_len) };
+    assert_eq!(rc, TM_E_CRYPTO);
+}
+
+/// Encoding under a 32-byte key gives a frame the AES-256 path decrypts.
+#[test]
+fn tm_text_encode_under_a_32_byte_key_uses_aes256() {
+    let (psk, _, _, _) = aes256_capture();
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
+    assert_eq!(unsafe { tm_key_from_bytes(psk.as_ptr(), 32, &mut key) }, TM_OK);
+    let text = b"aes256 from the C API";
+    let mut out = [0u8; 256];
+    let n = unsafe {
+        tm_text_encode(&REFERENCE, 0x7e57_01a1, 0xFFFF_FFFF, 0x0bad_c0de, 3, 10, 0, &key, text.as_ptr(), text.len(), out.as_mut_ptr(), out.len())
+    };
+    let n = usize::try_from(n).expect("encode failed");
+    let mut copy = out[..n].to_vec();
+    let (_, plain) = frame::decode_in_place(&mut out[..n], &psk, 0).expect("decode");
+    assert!(plain.windows(text.len()).any(|w| w == text), "AES-256 under the whole key");
+    let first: [u8; 16] = psk[..16].try_into().unwrap();
+    let (_, plain) = frame::decode_in_place(&mut copy, &first, 0).expect("decode");
+    assert!(!plain.windows(text.len()).any(|w| w == text), "not AES-128 under the first half");
+}
+
+/// A key length other than 16 or 32 is refused, by the constructor and by
+/// every function that is handed a hand-built key.
+#[test]
+fn a_channel_key_of_an_undefined_length_is_refused() {
+    let psk = [0x5au8; 32];
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
+    for len in [0usize, 1, 15, 17, 24, 31, 33] {
+        assert_eq!(unsafe { tm_key_from_bytes(psk.as_ptr(), len, &mut key) }, TM_E_BAD_KEY_LEN, "length {len}");
+    }
+    for len in [0u8, 15, 20, 33, 255] {
+        let key = TmKey { bytes: psk, len };
+        assert_eq!(unsafe { tm_channel_hash(b"LongFast".as_ptr(), 8, &key) }, 0, "len {len}");
+        let mut out = [0u8; 256];
+        let rc = unsafe { tm_text_encode(&REFERENCE, 1, 0xFFFF_FFFF, 2, 3, 8, 0, &key, b"x".as_ptr(), 1, out.as_mut_ptr(), out.len()) };
+        assert_eq!(rc, TM_E_BAD_KEY_LEN, "len {len}");
+        let mut frame_bytes = [0u8; 20];
+        let (mut payload, mut payload_len) = (core::ptr::null(), 0usize);
+        let rc = unsafe { tm_frame_decrypt(&REFERENCE, frame_bytes.as_mut_ptr(), 20, &key, &mut payload, &mut payload_len) };
+        assert_eq!(rc, TM_E_BAD_KEY_LEN, "len {len}");
+    }
 }

@@ -150,7 +150,7 @@ fn tm_pki_decrypt_refuses_every_frame_too_short_to_hold_one() {
 #[kani::proof]
 fn tm_key_from_index_accepts_exactly_the_defined_range() {
     let index: u8 = kani::any();
-    let mut key = TmKey { bytes: [0u8; 16] };
+    let mut key = TmKey { bytes: [0u8; 32], len: 0 };
     let rc = unsafe { tm_key_from_index(index, &mut key) };
     if index == 0 {
         assert!(rc == TM_E_BAD_INDEX, "0 is not a key");
@@ -160,7 +160,9 @@ fn tm_key_from_index_accepts_exactly_the_defined_range() {
         // wrong constant here cannot also be the expected value.
         let mut want = tethermesh::crypto::DEFAULT_KEY;
         want[15] = want[15].wrapping_add(index.wrapping_sub(1));
-        assert!(key.bytes == want, "index n is the default key plus n - 1 in the last byte");
+        assert!(key.len == 16, "an index always names an AES-128 key");
+        assert!(key.bytes[..16] == want, "index n is the default key plus n - 1 in the last byte");
+        assert!(key.bytes[16..] == [0u8; 16], "and nothing beyond its 16 bytes");
     }
 }
 

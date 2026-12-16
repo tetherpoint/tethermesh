@@ -1,0 +1,68 @@
+{
+ "corpus": "aes256_channel",
+ "captured": "2026-12-16",
+ "harness": "../../../meshtastic-oracle/aes256_psk_observe.py, inside a private network namespace whose only interface is loopback",
+ "method": "The primary channel (empty name, so the hash uses the preset name LongFast) was set to a synthetic 32-byte PSK, three texts of 6, 36 and 120 characters were sent, and each MeshPacket was captured off the UDP mesh. plaintext_hex is the Data message the ciphertext decrypted to under AES-256-CTR with the whole key and the usual channel nonce (packet id as u64 LE, from as u32 LE, four zero bytes). As the control, AES-128-CTR under the first and under the last 16 bytes of the key was tried on every frame and decrypted none of them. stored_psk_hex is the key the node reported back over its API. from is a simulator node number.",
+ "key_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+ "preset": "LongFast",
+ "builds": {
+  "2.8.3.65961e2-alpha": [
+   {
+    "frame": "aes256",
+    "from": 1797066390,
+    "id": 1868548131,
+    "channel_hash": 10,
+    "ciphertext_hex": "5d513dcda16c4b9649df3f69",
+    "plaintext_hex": "080112066165733235364800",
+    "text": "aes256"
+   },
+   {
+    "frame": "aes256",
+    "from": 1797066390,
+    "id": 2889473060,
+    "channel_hash": 10,
+    "ciphertext_hex": "58cc88376dd6564578c1eb323878e35680967a5e072775105472e1f9ad9bf6376a030e3cdceede82fc18",
+    "plaintext_hex": "08011224616573323536207370616e732074776f20626c6f636b73206f66206b657973747265616d4800",
+    "text": "aes256 spans two blocks of keystream"
+   },
+   {
+    "frame": "aes256",
+    "from": 1797066390,
+    "id": 3457811493,
+    "channel_hash": 10,
+    "ciphertext_hex": "3ab9cf0403216e5d21ef2de9a193ee81ba9b0083c688be42c3f97bb4e434acd8a7b64c7cac717800ec7341b58d0e39e7bbe9ce50eb92f9f268ff038faef46136b774a3531cc2a55dd6ad1fead0f8f09f6aadc93a52376e37d2dde211174da40c0dcabab2a4a96408fe3e76aa81a4ec7b750c8beb5948b039dbfd1a45c256",
+    "plaintext_hex": "080112787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878784800",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  ],
+  "2.7.26.54e0d8d": [
+   {
+    "frame": "aes256",
+    "from": 677444911,
+    "id": 1990235702,
+    "channel_hash": 10,
+    "ciphertext_hex": "3c4419314b4bc244b589825c",
+    "plaintext_hex": "080112066165733235364800",
+    "text": "aes256"
+   },
+   {
+    "frame": "aes256",
+    "from": 677444911,
+    "id": 3332944439,
+    "channel_hash": 10,
+    "ciphertext_hex": "9d2ccc4347212937cba4beecf31ce2ac750423edf4c0fa2a53bf3579ea0bb0442c5c5fd336b925836232",
+    "plaintext_hex": "08011224616573323536207370616e732074776f20626c6f636b73206f66206b657973747265616d4800",
+    "text": "aes256 spans two blocks of keystream"
+   },
+   {
+    "frame": "aes256",
+    "from": 677444911,
+    "id": 3500401208,
+    "channel_hash": 10,
+    "ciphertext_hex": "69788df7e6b244acc0f12624aa03fba9b22a0f18e7295ba4ecda36c0d0a510f7e1cd854199d33d6e956147240a38b0dd213986bb85ec62142bfa062571e15d56581e4159c7aac0517974af019f39d99cb490f2001998d2323989427834bfdc9cda96c2e14c158f5e0672b8c50e7f0b288095cb3787db1939b23101f91209",
+    "plaintext_hex": "080112787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878784800",
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  ]
+ }
+}

@@ -156,7 +156,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// Checked at init by the C side. A stale header against a rebuilt library is
 /// otherwise silent and produces symptoms attributable to anything at all;
 /// four bytes to make it impossible is a trade worth taking every time.
-pub const TM_ABI_VERSION: u32 = 10;
+pub const TM_ABI_VERSION: u32 = 11;
 
 #[no_mangle]
 pub extern "C" fn tm_abi_version() -> u32 {
@@ -318,6 +318,10 @@ pub struct TmCrypto {
     /// the 16-byte counter block `iv`, incremented as one big-endian 128-bit
     /// integer.
     pub aes128_ctr: Option<unsafe extern "C" fn(ctx: *mut c_void, key: *const u8, iv: *const u8, buf: *mut u8, len: usize) -> i32>,
+    /// AES-256-CTR, as `aes128_ctr` with a 32-byte key: the channel cipher
+    /// when the channel's key is 32 bytes. May be null in a build that never
+    /// joins such a channel; its frames then fail with `TM_E_CRYPTO`.
+    pub aes256_ctr: Option<unsafe extern "C" fn(ctx: *mut c_void, key: *const u8, iv: *const u8, buf: *mut u8, len: usize) -> i32>,
     /// AES-256-CCM (RFC 3610, 13-byte nonce) encryption of `buf[..len]` in
     /// place, authenticating `aad[..aad_len]`, writing a `tag_len`-byte tag.
     pub aes256_ccm_encrypt: Option<
@@ -416,6 +420,11 @@ impl Crypto for Consumer<'_> {
 
     fn aes128_ctr_apply_keystream(&self, key: &[u8; 16], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), CryptoError> {
         let f = self.0.aes128_ctr.ok_or(CryptoError::Unsupported)?;
+        crypto_status(unsafe { f(self.0.ctx, key.as_ptr(), iv.as_ptr(), buffer.as_mut_ptr(), buffer.len()) })
+    }
+
+    fn aes256_ctr_apply_keystream(&self, key: &[u8; 32], iv: &[u8; 16], buffer: &mut [u8]) -> Result<(), CryptoError> {
+        let f = self.0.aes256_ctr.ok_or(CryptoError::Unsupported)?;
         crypto_status(unsafe { f(self.0.ctx, key.as_ptr(), iv.as_ptr(), buffer.as_mut_ptr(), buffer.len()) })
     }
 
@@ -570,15 +579,43 @@ mod proofs;
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
-/// An expanded channel key. Always 16 bytes, always ready to use.
+/// An expanded channel key: 16 bytes for an AES-128 channel, 32 for an
+/// AES-256 one, always ready to use.
 ///
 /// The point of the type is that it cannot be confused with the 1-byte
 /// shorthand: there is no way to obtain one except through a constructor that
-/// names which form it was given.
+/// names which form it was given. `len` is 16 or 32 and says which cipher the
+/// channel uses; any other value is refused with `TM_E_BAD_KEY_LEN` by every
+/// function that takes a key. Only the first `len` bytes of `bytes` are used.
+///
+/// It held 16 bytes until ABI 11, and a 32-byte PSK was cut to its first 16
+/// bytes: a key under which no frame from an AES-256 channel decrypts, and a
+/// channel hash computed over the wrong bytes, with no error reported.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TmKey {
-    pub bytes: [u8; 16],
+    pub bytes: [u8; 32],
+    pub len: u8,
+}
+
+impl TmKey {
+    /// The key as the frame functions take it, or `None` for a length that
+    /// is neither 16 nor 32.
+    fn channel_key(&self) -> Option<frame::ChannelKey<'_>> {
+        match self.len {
+            16 => <&[u8; 16]>::try_from(self.bytes.get(..16)?).ok().map(frame::ChannelKey::Aes128),
+            32 => Some(frame::ChannelKey::Aes256(&self.bytes)),
+            _ => None,
+        }
+    }
+
+    /// The key bytes the channel hash folds, under the same rule.
+    fn psk(&self) -> Option<&[u8]> {
+        match self.len {
+            16 | 32 => self.bytes.get(..usize::from(self.len)),
+            _ => None,
+        }
+    }
 }
 
 /// The default channel key, from which every `1..=255` shorthand is derived.
@@ -626,13 +663,17 @@ pub unsafe extern "C" fn tm_key_from_index(index: u8, out: *mut TmKey) -> i32 {
     // the argument this crate does not accept: the rule is that no panic path
     // is emitted, and a proof by surrounding context is not that.
     k[15] = k[15].wrapping_add(index.wrapping_sub(1));
-    unsafe { (*out).bytes = k };
+    let mut bytes = [0u8; 32];
+    for (d, s) in bytes.iter_mut().zip(k.iter()) {
+        *d = *s;
+    }
+    unsafe { *out = TmKey { bytes, len: 16 } };
     TM_OK
 }
 
-/// Take an explicit key. 16 bytes is used as-is; 32 bytes is accepted because
-/// the protocol allows AES-256 channels, and its first 16 bytes are what this
-/// path needs. Any other length is an error rather than a truncation.
+/// Take an explicit key: 16 bytes for an AES-128 channel, 32 for an AES-256
+/// one, both used whole. Any other length is an error rather than a
+/// truncation.
 #[no_mangle]
 pub unsafe extern "C" fn tm_key_from_bytes(psk: *const u8, len: usize, out: *mut TmKey) -> i32 {
     if psk.is_null() || out.is_null() {
@@ -641,12 +682,13 @@ pub unsafe extern "C" fn tm_key_from_bytes(psk: *const u8, len: usize, out: *mut
     if len != 16 && len != 32 {
         return TM_E_BAD_KEY_LEN;
     }
-    let src = unsafe { slice::from_raw_parts(psk, 16) };
-    let mut k = [0u8; 16];
-    for (d, s) in k.iter_mut().zip(src) {
+    let src = unsafe { slice::from_raw_parts(psk, len) };
+    let mut bytes = [0u8; 32];
+    for (d, s) in bytes.iter_mut().zip(src) {
         *d = *s;
     }
-    unsafe { (*out).bytes = k };
+    let len = if len == 32 { 32 } else { 16 };
+    unsafe { *out = TmKey { bytes, len } };
     TM_OK
 }
 
@@ -661,10 +703,10 @@ pub unsafe extern "C" fn tm_channel_hash(name: *const u8, name_len: usize, key: 
     if name.is_null() || key.is_null() {
         return 0;
     }
-    channel::channel_hash(
-        unsafe { slice::from_raw_parts(name, name_len) },
-        unsafe { &(*key).bytes },
-    )
+    let Some(psk) = unsafe { &*key }.psk() else {
+        return 0;
+    };
+    channel::channel_hash(unsafe { slice::from_raw_parts(name, name_len) }, psk)
 }
 
 // ── Context ─────────────────────────────────────────────────────────────────
@@ -866,7 +908,10 @@ pub unsafe extern "C" fn tm_frame_decrypt(
         return TM_E_ARG;
     }
     let buf = unsafe { slice::from_raw_parts_mut(frame_ptr, frame_len) };
-    match frame::decode_in_place_with(&provider, buf, unsafe { &(*key).bytes }, 0) {
+    let Some(channel_key) = unsafe { &*key }.channel_key() else {
+        return TM_E_BAD_KEY_LEN;
+    };
+    match frame::decode_in_place_with(&provider, buf, channel_key, 0) {
         Ok((_h, payload)) => {
             unsafe { *payload_out = payload.as_ptr() };
             unsafe { *payload_len_out = payload.len() };
@@ -961,7 +1006,10 @@ pub unsafe extern "C" fn tm_text_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
+    let Some(channel_key) = unsafe { &*key }.channel_key() else {
+        return TM_E_BAD_KEY_LEN;
+    };
+    match frame::encode_with(&provider, &header, body, channel_key, 0, dst) {
         Ok(n) => n as i32,
         Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
@@ -1072,7 +1120,10 @@ pub unsafe extern "C" fn tm_extension_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
+    let Some(channel_key) = unsafe { &*key }.channel_key() else {
+        return TM_E_BAD_KEY_LEN;
+    };
+    match frame::encode_with(&provider, &header, body, channel_key, 0, dst) {
         Ok(n) => n as i32,
         Err(frame::Error::Crypto(_)) => TM_E_CRYPTO,
         Err(_) => TM_E_ARG,
@@ -1446,7 +1497,10 @@ pub unsafe extern "C" fn tm_ack_encode(
     let Some(body) = plain.get(..plain_len) else {
         return TM_E_ARG;
     };
-    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
+    let Some(channel_key) = unsafe { &*key }.channel_key() else {
+        return TM_E_BAD_KEY_LEN;
+    };
+    match frame::encode_with(&provider, &header, body, channel_key, 0, dst) {
         Ok(n) => match i32::try_from(n) {
             Ok(v) => v,
             Err(_) => TM_E_SHORT,
@@ -1651,7 +1705,10 @@ pub unsafe extern "C" fn tm_nodeinfo_encode(
         relay_node: (from & 0xFF) as u8,
     };
     let dst = unsafe { slice::from_raw_parts_mut(out, out_cap) };
-    match frame::encode_with(&provider, &header, body, unsafe { &(*key).bytes }, 0, dst) {
+    let Some(channel_key) = unsafe { &*key }.channel_key() else {
+        return TM_E_BAD_KEY_LEN;
+    };
+    match frame::encode_with(&provider, &header, body, channel_key, 0, dst) {
         Ok(n) => match i32::try_from(n) {
             Ok(v) => v,
             Err(_) => TM_E_SHORT,

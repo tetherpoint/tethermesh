@@ -86,7 +86,7 @@ typedef struct tm_outbox_t tm_outbox_t;
  otherwise silent and produces symptoms attributable to anything at all;
  four bytes to make it impossible is a trade worth taking every time.
  */
-#define TM_ABI_VERSION 10
+#define TM_ABI_VERSION 11
 
 /*
  Status codes, defined once so the ABI and its tests cannot disagree.
@@ -224,14 +224,22 @@ typedef struct tm_outbox_t tm_outbox_t;
 #define TM_SUPPRESSED_ADDRESSED_TO_US 5
 
 /*
- An expanded channel key. Always 16 bytes, always ready to use.
+ An expanded channel key: 16 bytes for an AES-128 channel, 32 for an
+ AES-256 one, always ready to use.
 
  The point of the type is that it cannot be confused with the 1-byte
  shorthand: there is no way to obtain one except through a constructor that
- names which form it was given.
+ names which form it was given. `len` is 16 or 32 and says which cipher the
+ channel uses; any other value is refused with `TM_E_BAD_KEY_LEN` by every
+ function that takes a key. Only the first `len` bytes of `bytes` are used.
+
+ It held 16 bytes until ABI 11, and a 32-byte PSK was cut to its first 16
+ bytes: a key under which no frame from an AES-256 channel decrypts, and a
+ channel hash computed over the wrong bytes, with no error reported.
  */
 typedef struct tm_key_t {
-  uint8_t bytes[16];
+  uint8_t bytes[32];
+  uint8_t len;
 } tm_key_t;
 
 /*
@@ -310,6 +318,12 @@ typedef struct tm_crypto_t {
    integer.
    */
   int32_t (*aes128_ctr)(void *ctx, const uint8_t *key, const uint8_t *iv, uint8_t *buf, size_t len);
+  /*
+   AES-256-CTR, as `aes128_ctr` with a 32-byte key: the channel cipher
+   when the channel's key is 32 bytes. May be null in a build that never
+   joins such a channel; its frames then fail with `TM_E_CRYPTO`.
+   */
+  int32_t (*aes256_ctr)(void *ctx, const uint8_t *key, const uint8_t *iv, uint8_t *buf, size_t len);
   /*
    AES-256-CCM (RFC 3610, 13-byte nonce) encryption of `buf[..len]` in
    place, authenticating `aad[..aad_len]`, writing a `tag_len`-byte tag.
@@ -540,9 +554,9 @@ int32_t tm_check_layout(size_t sizeof_rx,
 int32_t tm_key_from_index(uint8_t index, struct tm_key_t *out);
 
 /*
- Take an explicit key. 16 bytes is used as-is; 32 bytes is accepted because
- the protocol allows AES-256 channels, and its first 16 bytes are what this
- path needs. Any other length is an error rather than a truncation.
+ Take an explicit key: 16 bytes for an AES-128 channel, 32 for an AES-256
+ one, both used whole. Any other length is an error rather than a
+ truncation.
  */
 int32_t tm_key_from_bytes(const uint8_t *psk, size_t len, struct tm_key_t *out);
 
