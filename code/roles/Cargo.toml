@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Matthew Klapman
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "tethermesh_roles"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.75"
+
+# Meshtastic's device roles and rebroadcast modes (config.proto,
+# Config.DeviceConfig), as a separate crate so a consumer that wants only a
+# client takes the core and nothing here. The core's routing::should_relay
+# with Role::Client is the whole relaying cost of a minimal client; this crate
+# adds the rest only for a consumer that names it.
+#
+# Keys are DECLARED, never inherited from the workspace: docs/SCOPE.md.
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+tethermesh = { path = "../.." }
+
+[lints]
+workspace = true

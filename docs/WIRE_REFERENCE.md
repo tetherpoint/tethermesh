@@ -638,6 +638,35 @@ Seven points are consistent with "accept when `1 ≤ hop_start ≤ 7` and `hop_l
 
 **A one-byte PSK of 2 to 255, not 2 to 10, selects the default key with `n − 1` added to its last byte.** The published reference says so. Both builds were set to indexes 1, 2, 10, 11, 32 and 255, and each time the captured ciphertext decrypted under exactly that key and the header carried the matching channel hash (`tests/captures/psk_index.json`). This is not a 2.8 change, because 2.7.26 behaves identically. **It was a defect here**: `expand_psk` and `tm_key_from_index` refused indexes above 10, so this library could not join a channel a stock node joins. Both now accept every non-zero index, and the PSK paragraph near the top of this document is corrected.
 
+### Device roles and rebroadcast modes — OBSERVED 2026-12-16
+
+Which frames a 2.8.3 node relays under each `DeviceConfig.role` and `rebroadcast_mode`, and what it stores when given them. One reference node was set to each pair over its API and read back; frames were injected onto its UDP mesh from nodes that do not exist, and a frame counts as relayed when it came back carrying the node's own low byte as `relay_node` (`tests/captures/role_relay.json`; implemented in `code/roles`).
+
+**What this transport cannot show.** Over UDP the node relays within about 100 ms with no contention wait, so this records which frames are relayed, never when. Deferral, and the early and late windows, are not observed here. The published documentation names three windows: **early** for ROUTER and REPEATER (and CLIENT_BASE for a favourite), which always relay; **default** for CLIENT and every client-like role, which cancel on hearing another relay; and **late**, which ROUTER_LATE moves to on hearing another relay instead of cancelling. It gives no length for the early or late window. Settling either needs radios.
+
+**Relaying.**
+
+- CLIENT_MUTE relays nothing. TRACKER, SENSOR, TAK, CLIENT_HIDDEN, LOST_AND_FOUND, TAK_TRACKER, ROUTER_LATE and CLIENT_BASE relay what CLIENT relays under the same mode.
+- ALL relays frames on channels the node cannot decrypt. LOCAL_ONLY does not. KNOWN_ONLY also drops frames from senders the node has not heard. NONE relays nothing, on every role that accepts it.
+- **CORE_PORTNUMS_ONLY relays nine portnums: Text 1, Position 3, NodeInfo 4, Routing 5, Admin 6, Waypoint 8, Store and Forward 65, Telemetry 67, Traceroute 70.** That is the enum value's description in the schema; the comment above the same value lists five, and the node follows the description. It dropped Detection Sensor 10, Reply 32, PAX Counter 34, Range Test 66, ATAK 72, Map Report 73 and private 256, and it **still relays frames it cannot decrypt**: the mode filters what the node can read.
+- **NeighborInfo (71) was not relayed under any mode**, with an empty or a well-formed payload, from a known or an unknown sender. Whatever withholds it is not the rebroadcast mode; not modelled.
+
+**What the node stores is not always what it was given.**
+
+| given | stored |
+|---|---|
+| REPEATER, ALL | CLIENT, ALL |
+| ROUTER, ALL or NONE | ROUTER, CORE_PORTNUMS_ONLY |
+| CLIENT_HIDDEN, ALL | CLIENT_HIDDEN, LOCAL_ONLY |
+| ROUTER_LATE, NONE | ROUTER_LATE, ALL |
+| CLIENT, NONE | CLIENT, NONE |
+
+The published page says NONE is permitted only on SENSOR, TRACKER and TAK_TRACKER; the node also accepted it on CLIENT. Every other pair tried was stored unchanged.
+
+**Two disagreements between published sources, recorded and not resolved.** The schema's comment on CLIENT_BASE says packets from or to a favourite are treated "as ROUTER_LATE"; the device-configuration page and both role blog posts say such packets take the early window and always relay. `code/roles` follows the published pages, which agree with each other. And the schema's comment and its enum description list different core portnums; the node settles that one, as above.
+
+**A harness trap, recorded because the next one will fall into it.** After the node was set to KNOWN_ONLY it stopped accepting configuration over its API, and every later case read back the same pair. Those rows were discarded and each case was rerun on a fresh node. The likely cause is that the API client's admin messages come from a node number the node does not know, which KNOWN_ONLY ignores; that is not confirmed.
+
 ### 32-byte PSK — AES-256-CTR, VERIFIED 2026-12-16
 
 **A 32-byte channel PSK encrypts with AES-256-CTR under the whole key, with the same nonce and the same big-endian counter as AES-128.** Both builds were given a synthetic 32-byte key on the primary channel and sent texts of one, three and eight blocks; every captured ciphertext decrypted under AES-256 with that key, and AES-128 under either half of it decrypted none of them. The node reported the 32 bytes back unchanged, and the channel hash over `LongFast` and all 32 bytes matched the header (`tests/captures/aes256_channel.json`). Not a 2.8 change: 2.7.26 behaves identically. **It was a gap here**: the key was parsed but no operation could use it, and the C API's `tm_key_from_bytes` kept only the first 16 bytes, so a C consumer on such a channel got a wrong key and a wrong channel hash with no error. The provider interface now has an AES-256-CTR operation and `tm_key_t` carries 32 bytes and a length (ABI 11).

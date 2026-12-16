@@ -39,6 +39,7 @@ tethermesh/
 │   │                           header · channel hash · AES-CTR · X25519
 │   │                           protobuf codec · flood forwarding · airtime
 │   ├── groups/               an extension: owner, member roster, revocation
+│   ├── roles/                optional: Meshtastic device roles and rebroadcast modes
 │   ├── c-api/                the static library you link
 │   │   ├── src/                the C ABI
 │   │   └── include/            tethermesh.h (generated, and checked)

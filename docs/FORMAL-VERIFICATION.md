@@ -78,6 +78,15 @@ table is part of it. Run with `cargo kani --workspace`, which covers both crates
 | `the_epoch_never_wraps_from_any_starting_value` | from any epoch, a bump either advances by exactly one or refuses at 255. A wrap would reproduce epoch 0's key and reuse every nonce under it |
 | `nonce_construction_is_total_and_carries_the_epoch` | total, 13 bytes, and the epoch reaches the nonce |
 
+### `code/roles` — device roles and rebroadcast modes
+
+A separate crate the core does not depend on, so it carries its own proofs. Run with `cargo kani --workspace`.
+
+| harness | property |
+|---|---|
+| `a_role_never_relays_what_the_core_refuses` | over every frame, defined role, defined mode and favourite or channel fact, the decision is total, a relay spends exactly one hop, and nothing is relayed that the core refuses a node that never defers: a role only narrows the core's decision and picks a window. `ClientMute` and mode `None` never relay. It does not prove a role matches a stock node; `tests/captures/role_relay.json` is what that is checked against |
+| `wire_values_round_trip` | every defined role (0–12) and mode (0–5) decodes and encodes back to its own value, and every other value decodes to nothing |
+
 ## The C ABI — `code/c-api/src/proofs.rs`
 
 **This crate had no proofs until 2026-08-18, which was the wrong way round.** It

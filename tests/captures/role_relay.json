@@ -1,0 +1,285 @@
+{
+ "corpus": "role_relay",
+ "captured": "2026-12-16",
+ "build": "2.8.3.65961e2-alpha",
+ "harness": "../../../meshtastic-oracle/role_relay_observe.py and role_port_observe.py, inside a private network namespace whose only interface is loopback",
+ "method": "One reference node was set to each (role, rebroadcast_mode) over its API and read back; the stored values are what it kept. Frames were then injected onto its UDP mesh from nodes that do not exist, and a frame counts as relayed when a copy came back carrying the node's own low byte as relay_node. plain: a text on the default channel from a sender the node has never heard. foreign: a frame under another key and channel hash. known: a text from a sender that announced itself with a NodeInfo first. Over UDP the node relays within about 100 ms with no contention wait, so this records WHICH frames are relayed, never WHEN, and nothing about deferral. Ports: each portnum from the known sender on the default channel, under ALL and CORE_PORTNUMS_ONLY; a port counts as relayed if a well-formed payload was (positions 3, 4, 5, 67, 70 and 71 were probed with an empty and a minimal well-formed payload, from a known and an unknown sender, and agreed every time). Excluded: the first run's cases after KNOWN_ONLY, where the node stopped accepting configuration; those cases were rerun on fresh nodes.",
+ "cases": [
+  {
+   "set_role": 0,
+   "set_mode": 0,
+   "stored_role": 0,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 1,
+   "set_mode": 0,
+   "stored_role": 1,
+   "stored_mode": 0,
+   "plain": false,
+   "foreign": false,
+   "known": false
+  },
+  {
+   "set_role": 2,
+   "set_mode": 0,
+   "stored_role": 2,
+   "stored_mode": 5,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 4,
+   "set_mode": 0,
+   "stored_role": 0,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 5,
+   "set_mode": 0,
+   "stored_role": 5,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 6,
+   "set_mode": 0,
+   "stored_role": 6,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 7,
+   "set_mode": 0,
+   "stored_role": 7,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 8,
+   "set_mode": 0,
+   "stored_role": 8,
+   "stored_mode": 2,
+   "plain": true,
+   "foreign": false,
+   "known": true
+  },
+  {
+   "set_role": 9,
+   "set_mode": 0,
+   "stored_role": 9,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 10,
+   "set_mode": 0,
+   "stored_role": 10,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 11,
+   "set_mode": 0,
+   "stored_role": 11,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 12,
+   "set_mode": 0,
+   "stored_role": 12,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 0,
+   "set_mode": 2,
+   "stored_role": 0,
+   "stored_mode": 2,
+   "plain": true,
+   "foreign": false,
+   "known": true
+  },
+  {
+   "set_role": 0,
+   "set_mode": 3,
+   "stored_role": 0,
+   "stored_mode": 3,
+   "plain": false,
+   "foreign": false,
+   "known": true
+  },
+  {
+   "set_role": 0,
+   "set_mode": 4,
+   "stored_role": 0,
+   "stored_mode": 4,
+   "plain": false,
+   "foreign": false,
+   "known": false
+  },
+  {
+   "set_role": 0,
+   "set_mode": 5,
+   "stored_role": 0,
+   "stored_mode": 5,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 10,
+   "set_mode": 4,
+   "stored_role": 10,
+   "stored_mode": 4,
+   "plain": false,
+   "foreign": false,
+   "known": false
+  },
+  {
+   "set_role": 11,
+   "set_mode": 4,
+   "stored_role": 11,
+   "stored_mode": 0,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 2,
+   "set_mode": 4,
+   "stored_role": 2,
+   "stored_mode": 5,
+   "plain": true,
+   "foreign": true,
+   "known": true
+  },
+  {
+   "set_role": 5,
+   "set_mode": 4,
+   "stored_role": 5,
+   "stored_mode": 4,
+   "plain": false,
+   "foreign": false,
+   "known": false
+  },
+  {
+   "set_role": 6,
+   "set_mode": 4,
+   "stored_role": 6,
+   "stored_mode": 4,
+   "plain": false,
+   "foreign": false,
+   "known": false
+  }
+ ],
+ "ports": [
+  {
+   "portnum": 1,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 3,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 4,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 5,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 6,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 8,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 10,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 32,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 34,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 65,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 66,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 67,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 70,
+   "mode_0": true,
+   "mode_5": true
+  },
+  {
+   "portnum": 71,
+   "mode_0": false,
+   "mode_5": false
+  },
+  {
+   "portnum": 72,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 73,
+   "mode_0": true,
+   "mode_5": false
+  },
+  {
+   "portnum": 256,
+   "mode_0": true,
+   "mode_5": false
+  }
+ ]
+}
