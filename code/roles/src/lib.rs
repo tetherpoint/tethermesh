@@ -34,6 +34,17 @@
 //! window is, and how much later a late one starts, is the caller's radio layer
 //! to decide and is unmeasured. Settling it needs radios.
 //!
+//! **A window may have no single length.** The published mesh-algorithm page
+//! says the contention window's size "depends on the current channel
+//! utilization" and is "larger for a higher channel utilization", as well as
+//! being smaller for a low SNR. The core scales its default window by SNR
+//! only; channel utilization is not modelled there or here. Its one measured
+//! width (23 to 142 slots at about 6 dB SNR, on 2.7-era hardware) was taken at
+//! a channel load that was not recorded. Whether utilization also moves the
+//! early and late windows is unpublished. Gateway analytics built on MQTT
+//! cannot settle any of this: `rx_time` is whole seconds by one gateway's
+//! clock, and a slot is tens of milliseconds.
+//!
 //! **Deferral** (a client cancelling when it hears another node relay first)
 //! cannot be observed over UDP either, for the same reason. It follows the
 //! core's documented and bench-measured rule.
@@ -264,8 +275,10 @@ pub fn stored_by_2_8_3(role: DeviceRole, mode: RebroadcastMode) -> (DeviceRole, 
 /// Which contention window a relay is drawn from.
 ///
 /// The published documentation names three. Only the default one has a
-/// measured width in this repository (the core's [`ContentionWindow`]); see
-/// the crate documentation for what is not settled about the other two.
+/// measured width in this repository (the core's [`ContentionWindow`]), at one
+/// unrecorded channel load; the published pages say a window also grows with
+/// channel utilization, which is not modelled. See the crate documentation for
+/// what is not settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
     /// Before the default window: `Router`, `Repeater`, and `ClientBase` for a
