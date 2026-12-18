@@ -41,13 +41,10 @@
 //!
 //! The rebroadcast decision itself. Suppression is one input to it; the
 //! others are the hop limit, the contention window, duty-cycle budget — and
-//! whether a node relays traffic on channels it cannot decrypt, which
-//! `docs/WIRE_REFERENCE.md` still records as PLAUSIBLE, UNPROVEN.
-//!
-//! Writing a `should_relay` here would have to take a position on that
-//! question, and doing so in code is how an assumption stops looking like
-//! one. This module answers only "have I seen this before?", which is
-//! answerable today.
+//! whether a node relays traffic on channels it cannot decrypt, which was
+//! settled on hardware on 2026-08-16 (`docs/WIRE_REFERENCE.md`: it does). That
+//! decision lives in [`crate::routing`]; this module answers only "have I seen
+//! this before?".
 
 /// Entries kept by default: what the reference implementation uses.
 pub const DEFAULT_CAPACITY: usize = 400;

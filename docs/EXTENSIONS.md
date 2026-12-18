@@ -44,13 +44,13 @@ This repository otherwise tracks Meshtastic. New work here should be **aligning 
 
 ## 1. Authenticated channels
 
-Meshtastic channel messages carry no authentication. Anyone holding the pre-shared key can send as any node — and, because the cipher is CTR with no tag, an attacker who can deduce a known plaintext can forge by reusing a `(node, packet_id)` pair **without holding the key at all**. Bit-flips in ciphertext are bit-flips in plaintext, undetectably.
+Meshtastic channel messages carry no authentication by default. (From 2.8.3 a node may sign its broadcasts with XEdDSA, and an experimental, off-by-default `use_aead` channel setting switches a channel to AES-CCM; both are recorded in `docs/WIRE_REFERENCE.md` § FIRMWARE 2.8.3, and `use_aead` overlaps this proposal.) On a default channel, anyone holding the pre-shared key can send as any node — and, because the cipher is CTR with no tag, an attacker who can deduce a known plaintext can forge by reusing a `(node, packet_id)` pair **without holding the key at all**. Bit-flips in ciphertext are bit-flips in plaintext, undetectably.
 
 The extension adds an AEAD tag and, crucially, **binds it to the cleartext header as additional authenticated data**. That costs zero extra bytes — the header is already on the wire — and authenticates `from`, `to`, `packet_id` and channel, so a **forged sender** fails verification. An 8-byte tag is roughly 10 % airtime on LongFast.
 
 > **Corrected 2026-08-17, while writing `groups/SPEC.md`.** This paragraph said the tag binds *the 16-byte header* and that "a tampered hop count fails verification". Both are wrong, and implementing them as written would have broken the extension in the field while it worked on the bench. `hop_limit`, `next_hop` and `relay_node` **legitimately change in transit** — every relay decrements the first and stamps the last — so a tag covering them verifies only for a packet that has never been relayed, and fails on every multi-hop delivery. The AAD is therefore the *invariant subset* of the header, and hop fields are **not authenticated and cannot be**. `header.rs` already says routing fields are "hints, never evidence"; this suite authenticates origin and content, not path. See `groups/SPEC.md` § 3.1.
 
-Deliberately *not* included: per-message author signatures. Upstream is adding XEdDSA signing in 2.8.x — same primitive family, same 64-byte cost — so this would be duplication rather than extension.
+Deliberately *not* included: per-message author signatures. Upstream signs packets with XEdDSA from 2.8.3, and this repository implements it (`code/protocol/packet_signature.rs`) — same primitive family, same 64-byte cost — so this would be duplication rather than extension.
 
 ## 2. Managed groups
 
@@ -76,15 +76,15 @@ Source implementations that require particular hardware — a GNSS driver, a ran
 
 The suite is **one crate per bundle**, so a consumer takes the core plus only what they want. `docs/SCOPE.md` records how a bundle crate is added and gated; this is what each one *depends on*.
 
-| bundle | depends on | can be specified now? |
+| bundle | depends on | status |
 |---|---|---|
-| **groups** | nothing beyond the core | **yes** — pure protocol |
+| **groups** | nothing beyond the core | specified (`code/groups/SPEC.md`) and implemented (`code/groups/`) |
 
 ### groups
 
 Owner, member roster and revocation, over authenticated channels. No hardware precondition: it is message formats and state, testable against the existing bench and provable with the same Kani harnesses the core uses. A roster under the no-allocation rule is a caller-provided fixed-capacity collection — the pattern `PacketHistory` and `delivery::Outbox` already use, so this is a known shape rather than an open question.
 
-**This is the bundle to specify first**, because nothing gates it.
+It was specified first, because nothing gated it, and is now specified in `code/groups/SPEC.md` and implemented in `code/groups/`.
 
 ## Licence and patent pledge
 

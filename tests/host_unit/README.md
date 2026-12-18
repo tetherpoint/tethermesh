@@ -17,7 +17,7 @@ deliberately broken build first.
 
 The domain red list, as it becomes implementable:
 
-- a forged `from` must **fail** the tag (once the suite lands)
+- a forged `from` must **fail** the tag
 - a wrong channel hash must **not** decrypt
 - `hop_limit == 0` must **not** be forwarded
 - a duplicate `(from, id)` must **not** be forwarded twice
@@ -95,12 +95,7 @@ either half turns the suite red and names the half.
 
 ## Proven, not just tested
 
-Some properties are now machine-checked over every input rather than sampled:
-`cargo kani --workspace` verifies 26 harnesses across the three crates'
-`proofs.rs`, all against our own code. (This said "six harnesses in
-`code/protocol/proofs.rs`" until 2026-08-27, having been written when that
-was the only crate carrying any.) See `docs/FORMAL-VERIFICATION.md` for what is proven,
-what is merely checked against a third party's answer, and what is neither.
+Some properties are now machine-checked over every input rather than sampled: `cargo kani --workspace` verifies every harness in the four crates' `proofs.rs` files (31 on 2026-12-18), all against our own code. `docs/FORMAL-VERIFICATION.md` lists each one, and a gate holds that list to the code, so trust its count over this one. (This paragraph has drifted twice: it said "six harnesses" until 2026-08-27 and "26 across three crates" until 2026-12-18.) See `docs/FORMAL-VERIFICATION.md` for what is proven, what is merely checked against a third party's answer, and what is neither.
 
 A red test found its way in here too: the first draft of the proof module
 carried a defensive `#![allow(clippy::indexing_slicing)]`, and
@@ -125,8 +120,7 @@ Gaps found and closed:
   not decrypt" and "an unknown PortNum must be ignored, not crash".
 - **`frame.rs` had no red test.** Its byte-for-byte rebuild was green-only.
 
-Still open, and honestly so: the duty limiter and the extension-suite items
-have no tests because neither exists yet.
+Both items once listed here as untested because they did not exist yet now exist and are tested: the duty limiter (`tests/host_unit/main.rs`, plus a Kani harness on the budget) and the extension suite (`code/groups/src/tests/`, including `a_forged_sender_fails_the_tag`).
 
 ## What has been observed red
 

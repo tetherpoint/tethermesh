@@ -66,7 +66,7 @@ is present in the working tree and auditable offline. Clone with
 
 | submodule | commit | checked out | role |
 |---|---|---|---|
-| `code/third_party/fiat-crypto` | `a6ddbd4e89e1714cb825437a401505b9c76537cf` | `fiat-rust/` only, 4.9 MB | **linked.** Coq-verified curve25519 field arithmetic, MIT/Apache-2.0/BSD-1-Clause |
+| `code/third_party/fiat-crypto` | `a6ddbd4e89e1714cb825437a401505b9c76537cf` | `fiat-rust/` only, 4.9 MB | **linked into the reference X25519 only** (built with `reference-crypto` or under Kani, for tests); a consumer build links none of it. Coq-verified curve25519 field arithmetic, MIT/Apache-2.0/BSD-1-Clause |
 | `code/third_party/libcrux` | `9ea7743c201ae861625dccb171f7c42d6b831927` | `crates/utils/` only, 744 KB | **not linked.** Basis for `docs/UPSTREAM-HACL-PANIC-FREEDOM.md` |
 
 **Why a submodule rather than a registry pull.** A registry dependency is
@@ -89,11 +89,9 @@ cannot be parsed from outside its workspace.
 |---|---|
 | built with | `rustc 1.97.1` / `cargo 1.97.1` |
 | declared MSRV | `1.75` (`Cargo.toml` `rust-version`) |
-| dependencies | none, and that is a requirement — see `Cargo.toml` |
+| dependencies | one: `fiat-crypto`, a path submodule used only by the reference X25519 — see `Cargo.toml` |
 
-No `rust-toolchain.toml` yet: pinning an exact toolchain belongs with the
-reproducible-build work in L8, and pinning it earlier would force every
-contributor onto one compiler for no benefit the MSRV does not already give.
+No `rust-toolchain.toml` yet. The reproducible-build check (`gates/check_reproducible.sh`) builds twice with whatever toolchain is installed, which shows the build is deterministic, not that two machines on different compilers agree; pinning an exact toolchain is still open in L8.
 
 ## Environment notes that affect reproducibility
 

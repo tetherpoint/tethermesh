@@ -8,7 +8,7 @@
 //! tethermesh is an `rlib` on purpose. A crate defining `#[panic_handler]`
 //! forces it on every consumer and only one may exist in a linked program, so
 //! the handler lives here, at the edge, where a firmware image can have exactly
-//! one. `gates/check_artifact_link.sh` in that repository proves the shape
+//! one. `gates/check_artifact_link.sh` in this repository proves the shape
 //! links panic-free into a real Cortex-M33 image.
 //!
 //! # Where the tests are, and a claim that was wrong
@@ -61,10 +61,12 @@
 //! caller's, and nothing here can enforce that: `Send`/`Sync` do not cross an
 //! FFI boundary a foreign scheduler calls into.
 //!
-//! **Stack: budget ~1 KB for this library's own call depth**, measured at 696
-//! bytes worst case in `ccm_decrypt_in_place` on Cortex-M33. A task sized at
-//! FreeRTOS's `configMINIMAL_STACK_SIZE` (512 bytes) is smaller than a single
-//! CCM decrypt.
+//! **Stack: UNVERIFIED since 2026-12-16.** While this library carried its own
+//! crypto, its deepest path was 696 bytes in `ccm_decrypt_in_place` on
+//! Cortex-M33, so ~1 KB was the budget. That CCM is now the consumer's, so this
+//! library's own depth is unmeasured, and the provider's stack comes on top of
+//! it. Measure the linked image; a task sized at FreeRTOS's
+//! `configMINIMAL_STACK_SIZE` (512 bytes) was smaller than one CCM decrypt.
 
 #![cfg_attr(not(any(test, kani)), no_std)]
 // The same crate rules the protocol library lives by. An FFI shim is where they
@@ -1724,8 +1726,8 @@ pub unsafe extern "C" fn tm_nodeinfo_encode(
 ///
 /// A distinct type for the same reason `tm_key_t` is one — it is not
 /// interchangeable with a channel key, and the two are the same shape in C. A
-/// channel key is 16 bytes of AES-128 shared by everyone on the channel; this
-/// is 32 bytes of AES-256 shared with exactly one peer, and passing one where
+/// channel key is 16 or 32 bytes of AES-CTR shared by everyone on the channel;
+/// this is 32 bytes of AES-256-CCM shared with exactly one peer, and passing one where
 /// the other belongs would fail as "the radio is broken".
 ///
 /// **The full SHA-256 output, not truncated to 128 bits.** That is measured, in

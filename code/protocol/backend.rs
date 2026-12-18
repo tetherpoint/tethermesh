@@ -3,10 +3,11 @@
 
 //! Where a hardware crypto accelerator plugs in.
 //!
-//! `README.md` says of radios: *"A radio driver is deliberately not included —
-//! implementers have their own, and tying the stack to one part would narrow
-//! it for no benefit."* Crypto accelerators are the same argument, and this is
-//! the seam that keeps it true.
+//! tethermesh ships no cryptography: every operation the protocol needs is a
+//! method of [`Crypto`], and the consumer implements it from a library, from
+//! hardware, or both (`docs/CRYPTO-REQUIREMENTS.md`). The radio driver is the
+//! consumer's for the same reason — tying the stack to one part would narrow
+//! it for no benefit — and this is the seam that keeps that true for crypto.
 //!
 //! `docs/HARDWARE-BACKENDS.md` records what specific parts actually accelerate,
 //! how confident each entry is, and which document would settle it. Read that
@@ -18,10 +19,12 @@
 //! frame is 233 bytes at most and the radio takes the better part of a second
 //! to send it, so software crypto is never the bottleneck.
 //!
-//! The reason is **side-channel resistance**. `crate::x25519` states plainly
-//! that its constant-time property is a strong expectation rather than a
-//! guarantee, because Rust cannot express "do not turn this mask into a
-//! branch" and nothing here verifies the emitted code. Hardware designed
+//! The reason is **side-channel resistance**. Software on a general-purpose
+//! core rarely guarantees it: this repository's own reference X25519
+//! (`crate::x25519`, built for tests only) states plainly that its
+//! constant-time property is a strong expectation rather than a guarantee,
+//! because Rust cannot express "do not turn this mask into a branch" and
+//! nothing here verifies the emitted code. Hardware designed
 //! against timing and power analysis can make a promise software on a
 //! general-purpose core cannot. On a device an attacker can hold, that is the
 //! difference that matters.
@@ -41,10 +44,11 @@
 //!
 //! # Coverage is patchy, so this is per-primitive
 //!
-//! Every method has a software default, and a backend overrides only what its
-//! silicon actually covers. That is not a stylistic choice — parts differ
-//! sharply in what they accelerate, and an all-or-nothing trait would force
-//! implementers to either reimplement everything or use none of it.
+//! Every method is required, and each is one primitive, so a provider can put
+//! on silicon exactly what its part covers and forward the rest to a library.
+//! That is not a stylistic choice — parts differ sharply in what they
+//! accelerate, and a coarser seam would force implementers to either
+//! reimplement everything or use none of it.
 //!
 //! Of the nine parts surveyed in `docs/HARDWARE-BACKENDS.md`, **exactly one
 //! accelerates this stack's curve** — and several that advertise an "ECC

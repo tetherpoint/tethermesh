@@ -49,6 +49,12 @@ check. Each is listed here so the gap is visible rather than forgotten.
                         is anchored so it cannot match a label or an internal
                         branch.
 
+                        It then failed on every target from 291d0e4 (the
+                        layout move) until 2026-12-18: the shim was written to
+                        code/c-api/ but built in ffi/, which no longer existed.
+                        Nothing noticed because nothing runs it. Fixed; all four
+                        targets re-run and passing on 2026-12-18.
+
                         Still not automated in this script, because the
                         toolchain paths are arguments rather than guesses -- a
                         cross compiler found by guessing is one nobody can
@@ -334,7 +340,7 @@ head "size budget across the declared target set"
 
 head "reproducible build"
 # docs/DISTRIBUTION.md calls "rebuild it yourself and compare" the only thing that
-# makes shipping a crypto binary defensible. It was a slogan until nothing had
+# makes shipping a security-relevant binary defensible. It was a slogan until nothing had
 # ever built it twice.
 "$ROOT/gates/check_reproducible.sh" || rc=1
 

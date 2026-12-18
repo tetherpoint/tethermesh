@@ -60,10 +60,10 @@ proof that does not terminate proves nothing.
 ### `code/groups` — the extension bundle
 
 `docs/SCOPE.md` requires a bundle crate to inherit the whole regime, and the proof
-table is part of it. Run with `cargo kani --workspace`, which covers both crates.
+table is part of it. Run with `cargo kani --workspace`, which covers all four crates.
 
 > **Not bare `cargo kani`.** That builds the workspace's default member only
-> and reports 13 harnesses — every one passing, and silently missing this
+> and reports only the core's harnesses (16 today) — every one passing, and silently missing this
 > table entirely. `--workspace` failed with a duplicate `panic_handler` until
 > the FFI crate's was gated on `not(any(test, kani))`, so the command that
 > covered everything did not work and the one that worked did not cover
@@ -172,7 +172,7 @@ value computed by an implementation that is not ours:
 - **The whole frame path** — real traffic captured off the air, decoded and
   re-encoded byte for byte.
 
-## Proven by someone else, and linked
+## Proven by someone else, in the reference X25519
 
 The X25519 **field arithmetic** is `fiat-crypto`'s, generated from Coq proofs.
 Addition, subtraction, multiplication, squaring, carrying, the 121666 scalar

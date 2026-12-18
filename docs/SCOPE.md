@@ -53,7 +53,7 @@ It qualifies on all four counts, and a future instrument must qualify on all fou
 
 ## The C ABI crate, and why it is in scope
 
-`ffi/` builds `libtmffi.a` plus `include/tethermesh.h`: the protocol library with
+`code/c-api/` builds `libtmffi.a` plus `code/c-api/include/tethermesh.h`: the protocol library with
 a C API, so a consumer can link it from a C build **without a Rust toolchain at
 all**. That is the second of the two things this repository ships, and
 `docs/DISTRIBUTION.md` makes promises about it — a declared target set, a stable ABI
@@ -89,7 +89,7 @@ prose"* category this document warns about.
 
 **The undefined-reference check also had to learn about workspace siblings.** A
 shim calls its own library constantly, so `tethermesh::frame::encode` appears
-undefined in `ffi`'s object. Those are now allowed *because every workspace crate
+undefined in the C API crate's object. Those are now allowed *because every workspace crate
 is inspected by the same check*, a panicking generic instantiated here would be a
 defined symbol and still caught, and the linked image is checked separately. The
 crate list is derived from `cargo metadata`, never typed in — a hardcoded name
@@ -105,7 +105,7 @@ A bundle crate therefore inherits the whole regime: the crate-level `deny` attri
 
 **Declare workspace keys, never inherit them.** `docs/DEPS.md` records why: libcrux could not be used as a path dependency because *"`hacl-rs`'s manifest inherits workspace keys that cannot be parsed from outside its workspace"*, which broke resolution for downstream consumers. `fiat-rust` works precisely because it inherits nothing. A bundle crate that inherits `[workspace.package]` keys would reproduce that failure for our own consumers, and it would show up in *their* build rather than ours. Verify by building an external crate against it, as was done for fiat.
 
-`code/third_party/` is excluded from the per-crate artifact sweep for the same reason it is excluded from the source rules: it is not ours to hold to them. What it does to the linked object is still measured, because it is linked into ours and inspected there.
+`code/third_party/` is excluded from the per-crate artifact sweep for the same reason it is excluded from the source rules: it is not ours to hold to them. It is not in the shipped object at all: `fiat-crypto` is linked only into the reference X25519, built with `reference-crypto` for tests, which the artifact gates do not build.
 
 ## Two categories that leak most easily
 

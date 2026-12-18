@@ -9,7 +9,7 @@
 //! forms widely used libraries share, so a vetted library can be plugged in.
 //! This file is the evidence for both halves of that claim. The crates below
 //! were used because the tests already depended on them; they are **not** a
-//! choice of provider, which is still open.
+//! choice of provider, which is the consumer's (`docs/CRYPTO-REQUIREMENTS.md`).
 //!
 //! - **The shapes line up.** Every method of [`ThirdParty`] is a few lines
 //!   forwarding to RustCrypto (`sha2`, `aes`, `ctr`, `ccm`) or dalek

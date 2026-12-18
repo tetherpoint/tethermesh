@@ -7,12 +7,13 @@
 #
 # WHY THIS EXISTS, AND WHY IT IS NOT THE SAME CHECK AS check_rust_rules.sh
 # -----------------------------------------------------------------------
-# docs/DISTRIBUTION.md promises: "CI builds a minimal C consumer against each
-# released archive for each target. Publishing binaries whose only validation
-# was that the Rust tests passed on the host would be publishing something
-# untested in the form people actually use."
+# docs/DISTRIBUTION.md asks for a minimal C consumer built against each
+# released archive for each target. This is the nearest check that exists: it
+# links a C consumer against a staticlib built from this library through its
+# own minimal shim, not against the released libtmffi.a, and it is run by hand
+# per target (check_all.sh --pending), not on every run.
 #
-# This is that check, and it answers a question the object-level check cannot.
+# Within that, and it answers a question the object-level check cannot.
 # check_rust_rules.sh --binary inspects the CRATE OBJECT for undefined
 # references. That is the right question for the library. It is the wrong
 # question for a shipped archive, because:
@@ -121,7 +122,7 @@ pub extern "C" fn tm_channel_hash(name: *const u8, nlen: usize,
 EOF
 
 say "building staticlib for $TARGET"
-( cd "$WORK/ffi" && cargo build --release --target "$TARGET" >/dev/null 2>&1 ) \
+( cd "$WORK/code/c-api" && cargo build --release --target "$TARGET" >/dev/null 2>&1 ) \
     || { fail "staticlib did not build for $TARGET"; exit 1; }
 A="$WORK/code/c-api/target/$TARGET/release/libtmffi.a"
 [ -f "$A" ] || { fail "no archive produced"; exit 1; }

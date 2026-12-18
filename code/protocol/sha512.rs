@@ -7,7 +7,7 @@
 //! challenge scalar when verifying, and once more to derive the nonce when
 //! signing. See [`crate::xeddsa`].
 //!
-//! Hand-written for the same reasons as [`crate::sha256`], and with the same
+//! Reference only, like [`crate::sha256`], and hand-written with the same
 //! shape: streaming, no dependency, `no_std`, no allocation and no panicking
 //! path. FIPS 180-4 specifies it completely. The constants below were generated
 //! from their definition in FIPS 180-4 §4.2.3 and §5.3.5 (the fractional parts

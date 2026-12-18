@@ -3,8 +3,9 @@
 
 //! Whole frames: the header and the encrypted payload, together.
 //!
-//! [`crate::header`] packs the sixteen unencrypted bytes and
-//! [`crate::crypto`] turns a payload into ciphertext. This joins them into
+//! [`crate::header`] packs the sixteen unencrypted bytes, [`crate::crypto`]
+//! builds the nonce, and the consumer's [`crate::backend::Crypto`] turns a
+//! payload into ciphertext. This joins them into
 //! the thing that actually goes on the air, and takes it apart again.
 //!
 //! ```text

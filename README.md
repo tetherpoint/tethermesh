@@ -5,7 +5,7 @@
 
 **Talk to the Meshtastic mesh from your own firmware, under a permissive licence.**
 
-Meshtastic works, and its network already exists. What it does not offer is a way for someone else to build on that network: the firmware and schemas are GPL-3.0, so software derived from them has to be distributed under GPL-3.0 too, and channel traffic carries no authentication at all.
+Meshtastic works, and its network already exists. What it does not offer is a way for someone else to build on that network: the firmware and schemas are GPL-3.0, so software derived from them has to be distributed under GPL-3.0 too, and channel traffic carries no authentication by default (2.8.3 adds optional packet signatures and an experimental, off-by-default AEAD channel mode).
 
 tethermesh is an independent, clean-room implementation of the Meshtastic on-air protocol. It is `no_std` Rust with no allocator, and it links into C or C++ firmware as an ordinary static library. A stock, unmodified Meshtastic device sees a tethermesh node as a normal peer — reads its messages, direct-messages it, relays for it.
 
@@ -90,7 +90,7 @@ This is a **protocol layer, not a node.** You bring a radio driver below it and 
   | `PacketHistory<64>` | 528 |
   | `PacketHistory<400>` | 3,216 |
 
-  A node using the history depth the reference was observed using needs roughly **4.3 KB of state**, plus about **1 KB of call depth** for this library (the AES key schedules are the deep ones, not X25519). "No allocation" means the memory does not vanish — it becomes yours to place deliberately.
+  A node using the history depth the reference was observed using needs roughly **4.3 KB of state**, plus call depth: about 1 KB was measured when the library carried its own crypto, its own depth without it is unmeasured, and your crypto provider's stack comes on top. "No allocation" means the memory does not vanish — it becomes yours to place deliberately.
 
 ### Delivery confirmation is yours to drive
 
@@ -137,7 +137,7 @@ You implement only what the features you use need:
 - **Routing and relaying:** nothing.
 - **Channel traffic:** AES-128-CTR, and AES-256-CTR for a channel whose key is 32 bytes.
 - **PKI direct messages:** X25519, SHA-256 and AES-256-CCM.
-- **2.8 packet signatures:** XEdDSA and SHA-512.
+- **2.8 packet signatures:** XEdDSA (which itself uses SHA-512). Rust only for now; the C API has no signature functions yet.
 
 How to plug it in from C or Rust, the mistakes that pass a quick test, and how to check your provider: **`docs/CRYPTO-INTEGRATION.md`**. The exact contract for each operation, and libraries that may serve: `docs/CRYPTO-REQUIREMENTS.md`.
 
@@ -158,6 +158,8 @@ The line is **facts versus expression**. Field numbers, wire layouts and transcr
 Everything in `docs/WIRE_REFERENCE.md` is tagged with which of four sources it came from — the `.proto` files read as specification, published documentation, black-box observation of a pinned reference binary, and our own on-air captures — and anything from none of them is marked UNVERIFIED rather than assumed.
 
 **Source is the line, not availability.** Reference *binaries* are installed, because observing them requires it. Reference *source* is never fetched at all — not fetched-then-ignored, never present.
+
+**The byte-level facts were obtained with a receiver written from the vendor datasheet**, the SX126x's, rather than from any existing radio library. It is committed in `tests/instrument/` as the evidence, so the facts can be re-derived independently.
 
 **Correctness is proven in both directions.** Their encoder → our decoder: every message in the committed corpus decodes and re-encodes bit-identically. Our encoder → their decoder: a stock unmodified node displays our text, relays it, lists us as a peer, answers an addressed traceroute, and accepts a PKI direct message — deriving the shared secret independently and matching ours byte for byte.
 

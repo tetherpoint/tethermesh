@@ -223,7 +223,7 @@ So the two paragraphs above stood falsified from the very beginning of the hardw
 - **`code/protocol/routing.rs`** — the SNR-scaled contention window and `should_relay`, combining hop limit, duplicate suppression, role and duty budget into one decision with a distinct reason for each refusal. A full budget is reported separately from a loop, because one is a property of this node and the other of the frame.
 - **17 tests**, every one mutated red first: inverting the contention window, shortening the preamble, letting `charge` saturate instead of refuse, dropping the hop decrement, making routers defer, and letting the decision spend the budget.
 
-**One gap is recorded rather than papered over.** The contention window's *bounds* have never been observed — only the documented direction that a weaker signal takes a shorter backoff. Ours is our own parameterisation, marked as such in the module and listed as item 7 in the wire reference's UNVERIFIED section. Frames are unaffected and suppression still works, so interoperability holds; our timing will simply not match a stock node's.
+**One gap is recorded rather than papered over.** The contention window's *bounds* have never been observed — only the documented direction that a weaker signal takes a shorter backoff. Ours is our own parameterisation, marked as such in the module and listed as item 7 in the wire reference's UNVERIFIED section. *(Later the same day the upper end was measured, at least 142 slots at about 6 dB SNR; the low-SNR end and the slope are still unmeasured — wire reference item 7.)* Frames are unaffected and suppression still works, so interoperability holds; our timing will simply not match a stock node's.
 
 **Gate, restated:** what remains for L5 is *validation against the reference across a topology matrix*, not implementation.
 
@@ -245,7 +245,7 @@ So the two paragraphs above stood falsified from the very beginning of the hardw
 
 **This belongs here, not above.** `want_ack` is a header flag this crate already parses and encodes; `ROUTING` is portnum 5 and carries the responses; upstream's documented routing falls back *"to flooding on the final retry"*. And nothing below supplies it: LoRa has forward error correction and a CRC, but **no ARQ at all**. A frame lost beyond FEC's reach is lost silently. Flood redundancy raises the odds of arrival and is not delivery confirmation.
 
-**What is missing, concretely:** emitting a routing acknowledgement for a `want_ack` packet addressed to us; matching an incoming acknowledgement to a pending transmission; a retransmission policy; and the pending-transmission queue.
+**What was missing, concretely** (implemented 2026-08-16, below): emitting a routing acknowledgement for a `want_ack` packet addressed to us; matching an incoming acknowledgement to a pending transmission; a retransmission policy; and the pending-transmission queue.
 
 #### Design constraints, which the crate rules already fix
 
@@ -292,7 +292,7 @@ The shape follows the crate's existing seams rather than inventing new ones: `no
 
 **2026-08-16 — validated on hardware, with a control.** A stock node sent a `want_ack` direct message twice: unacknowledged it retransmitted three times, acknowledged it sent once. The acknowledgement was built by `delivery::acknowledgement` rather than reassembled in the test, so what was validated is the shipped path. Record in `tests/captures/routing_ack.json`.
 
-**Still not implemented, deliberately:** emitting an acknowledgement requires framing and encrypting it, and measurement showed the reply travels *channel-encrypted even when acknowledging a PKI message*. That is a caller decision about which key to use, so `delivery::acknowledgement` returns the `Data` and stops there.
+**Still not implemented, deliberately:** emitting an acknowledgement requires framing and encrypting it, and measurement showed the reply travels *channel-encrypted even when acknowledging a PKI message*. That is a caller decision about which key to use, so `delivery::acknowledgement` returns the `Data` and stops there. *(Later: the C API's `tm_ack_encode` frames and channel-encrypts it, taking the key from the caller; the Rust API still stops at the `Data`.)*
 
 **Gate:** relay behaviour matches the reference across a topology matrix, and the relay question is answered in the wire reference either way. *Now gated on hardware, not on effort.*
 
@@ -358,7 +358,7 @@ Writing the spec first is not process for its own sake — the spec is the deliv
 
 **Writing it immediately paid for itself by contradicting the design it was written from.** `docs/EXTENSIONS.md` said the AEAD tag binds "the 16-byte cleartext header" and that "a tampered hop count fails verification". Both are wrong. `hop_limit`, `next_hop` and `relay_node` legitimately change in transit — every relay decrements the first and stamps the last — so a tag over all sixteen bytes verifies only for a packet nobody has relayed, and fails on **every multi-hop delivery**. The failure would have appeared as "works on the bench, not in the field", which is the worst place to find it, and only on a mesh larger than the two-node bench that exists.
 
-The AAD is therefore the invariant subset, and the honest consequence is now stated in all three places that discuss it: **hop fields are not authenticated and cannot be.** The suite authenticates origin and content, never path. `README.md`, `header.rs` and the spec agree.
+The AAD is therefore the invariant subset, and the honest consequence is now stated in all three places that discuss it: **hop fields are not authenticated and cannot be.** The suite authenticates origin and content, never path. `docs/EXTENSIONS.md`, `header.rs` and the spec agree.
 
 That is the argument for spec-first in one instance: the error was in prose that had been read several times and looked right, and it surfaced the moment someone had to write down exactly which bytes go into the AAD.
 
@@ -426,7 +426,7 @@ produce a meaningful object"*. 8 tests now live in the FFI crate itself.
 
 **The crate stays `rlib` for a different and better reason:** a library defining a `#[panic_handler]` forces it on every consumer, and only one may exist per linked program. The handler belongs to whoever builds the artifact. So the shape is **tethermesh as an rlib, plus a thin FFI crate** carrying the staticlib, the panic handler and the C ABI — and the multi-crate gate work done the same day holds that crate to the same rules automatically.
 
-**One FFI design lesson, from getting it wrong in the test harness.** The first C consumer passed the *short PSK index* `{1}` where `channel_hash` wants the *expanded 16-byte key*, and got `0x0b` instead of `0x08` — silently, with no error. A C surface that accepts a byte pointer and a length cannot distinguish them. The ABI should either expand internally or take a distinct type, because this is precisely the mistake a consumer will make and the failure is a wrong channel hash rather than a crash.
+**One FFI design lesson, from getting it wrong in the test harness.** The first C consumer passed the *short PSK index* `{1}` where `channel_hash` wants the *expanded 16-byte key*, and got `0x0b` instead of `0x08` — silently, with no error. A C surface that accepts a byte pointer and a length cannot distinguish them. The ABI should either expand internally or take a distinct type, because this is precisely the mistake a consumer will make and the failure is a wrong channel hash rather than a crash. *(Done: `tm_key_t` is that distinct type, built only by `tm_key_from_index` or `tm_key_from_bytes`.)*
 
 **Gate:** every promise in `docs/DISTRIBUTION.md` has a check behind it, and the caveat appears in the release notes, the archive and the generated header.
 

@@ -1,7 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Matthew Klapman
 // SPDX-License-Identifier: Apache-2.0
 
-//! AES-128 and the CTR construction the wire uses.
+//! The channel cipher's inputs, and the reference AES behind them.
+//!
+//! Always built: the CTR nonce ([`nonce`]), PSK expansion ([`expand_psk`],
+//! [`Psk`], [`DEFAULT_KEY`]) and the CCM constants and errors. These are
+//! protocol, and every consumer uses them whatever provider it supplies.
+//!
+//! Built only with the `reference-crypto` feature, or under Kani: AES-128 and
+//! AES-256, CTR over either, and AES-256-CCM. That is the reference this
+//! repository's tests check frames against; no consumer build contains it,
+//! and the consumer's [`crate::backend::Crypto`] provider does this work
+//! instead.
 //!
 //! # Provenance
 //!
@@ -19,13 +29,12 @@
 //! the forward direction is implemented. Half the code, half the tables, and
 //! half the surface to get wrong.
 //!
-//! # Why this is hand-written
+//! # Why the reference is hand-written
 //!
-//! `Cargo.toml` records that a dependency has to clear two bars: no
-//! code-generation in the build, and nothing derived from a copyleft input.
-//! AES is also small, fully specified by FIPS-197, and testable against
-//! published vectors — so a dependency would buy little and cost the
-//! `no_std`, no-allocation, panic-free guarantees this crate makes.
+//! It is a test instrument, not a provider: it lets this repository build and
+//! check frames bit for bit without a third-party library in the test path.
+//! Which AES a product uses is the consumer's choice
+//! (`docs/CRYPTO-DEPENDENCY.md`).
 //!
 //! # The security property this module cannot provide
 //!

@@ -33,7 +33,7 @@
 # WHY THE COMMIT HASH, AND WHY -dirty MATTERS MORE THAN IT LOOKS
 # ---------------------------------------------------------------
 # The hash is what makes "rebuild it yourself and compare" checkable, which
-# docs/DISTRIBUTION.md calls the only thing that makes shipping a crypto binary
+# docs/DISTRIBUTION.md calls the only thing that makes shipping a security-relevant binary
 # defensible. A hash that does not describe the bytes destroys exactly that.
 #
 # So a dirty tree is marked in the FILENAME, not merely warned about. This bench

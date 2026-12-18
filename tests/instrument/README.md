@@ -5,7 +5,7 @@
 
 **Test instrumentation. Not part of the library, and not a radio driver for it.**
 
-`README.md` says of the stack: *"A radio driver is deliberately not included — implementers have their own, and tying the stack to one part would narrow it for no benefit."* That still holds and is not contradicted here. What lives in this directory is the **measuring equipment** used to establish the facts in `docs/WIRE_REFERENCE.md`. Nothing here is linked into the crate, shipped in an artifact, or intended for production use.
+The library includes no radio driver: `README.md` says it is a protocol layer, not a node, and the consumer brings the driver. That still holds and is not contradicted here. What lives in this directory is the **measuring equipment** used to establish the facts in `docs/WIRE_REFERENCE.md`. Nothing here is linked into the crate, shipped in an artifact, or intended for production use.
 
 ## Why it is in the repository at all
 

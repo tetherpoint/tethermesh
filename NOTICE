@@ -16,12 +16,14 @@ specific language governing permissions and limitations under the License.
 THIRD-PARTY MATERIAL
 --------------------------------------------------------------------------------
 
-This repository vendors third-party source as git submodules under third_party/.
-Those retain their own licences and are NOT covered by the licence above. See
-DEPS.md for the pinned commit and licence of each.
+This repository vendors third-party source as git submodules under
+code/third_party/. Those retain their own licences and are NOT covered by the
+licence above. See docs/DEPS.md for the pinned commit and licence of each.
 
-    third_party/fiat-crypto   MIT / Apache-2.0 / BSD-1-Clause  (LINKED)
-    third_party/libcrux       Apache-2.0 / MIT                 (not linked)
+    code/third_party/fiat-crypto  MIT / Apache-2.0 / BSD-1-Clause
+                                  (linked only into the reference crypto built
+                                  for tests; not in a consumer build)
+    code/third_party/libcrux      Apache-2.0 / MIT  (not linked)
 
 --------------------------------------------------------------------------------
 CLEAN-ROOM STATEMENT

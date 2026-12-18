@@ -7,9 +7,11 @@
 //! X25519 shared secret, measured by reproducing a stock node's derived key
 //! from a captured direct message. This is that hash.
 //!
-//! Hand-written for the reasons in `Cargo.toml`: no dependency, `no_std`, no
-//! allocation, and no panicking path. FIPS 180-4 specifies it completely and
-//! published vectors verify it, so there is little for a dependency to buy.
+//! This is the reference, built only with the `reference-crypto` feature or
+//! under Kani, for this repository's tests; a consumer's SHA-256 comes from its
+//! own [`crate::backend::Crypto`] provider. Hand-written so the test path needs
+//! no third-party library: no dependency, `no_std`, no allocation, and no
+//! panicking path, checked against FIPS 180-4's published vectors.
 //!
 //! Streaming rather than one-shot, because the caller may want to hash a
 //! shared secret and context together without a buffer to concatenate them

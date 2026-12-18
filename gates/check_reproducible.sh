@@ -6,7 +6,7 @@
 # check_reproducible.sh — build the artifact twice and prove the bytes match.
 #
 # docs/DISTRIBUTION.md: "Anyone can rebuild them bit-identically ... This matters
-# more than usual here — a security-relevant binary for a cryptographic library,
+# more than usual here — a security-relevant binary that parses hostile input,
 # offered to an audience that reasonably prefers to build its own, is only
 # acceptable if 'build your own and compare' is a real option rather than a
 # slogan."

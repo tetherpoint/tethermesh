@@ -43,7 +43,7 @@ The caveat appears in the release notes, in the release archive, and in the gene
 
 ## What the binaries do guarantee
 
-**Reproducibility.** Anyone can rebuild them bit-identically: the toolchain version is pinned, the build command published, paths remapped, and artifacts signed. This matters more than usual here — a security-relevant binary for a cryptographic library, offered to an audience that reasonably prefers to build its own, is only acceptable if "build your own and compare" is a real option rather than a slogan.
+**Reproducibility.** Anyone should be able to rebuild them bit-identically. What exists: the build command is published (`gates/release.sh`), and `gates/check_reproducible.sh` builds every archive twice, the second time from a copy at a different path, and requires identical bytes. **Still open:** the toolchain version is not pinned (no `rust-toolchain.toml`), and artifacts are not signed. This matters more than usual here — a security-relevant binary that parses hostile input, offered to an audience that reasonably prefers to build its own, is only acceptable if "build your own and compare" is a real option rather than a slogan.
 
 **A declared target set.** Supported targets and ABI variants are listed explicitly rather than shipped as a scattering that leaves people guessing which gaps are deliberate.
 
@@ -51,6 +51,6 @@ The caveat appears in the release notes, in the release archive, and in the gene
 
 **A size budget.** Rust static libraries bloat easily through monomorphisation, panic machinery and formatting code. Since this library is panic-free and allocation-free by construction it should be small; the size is gated in CI and a regression fails the build, rather than being discovered on a device with 256 KB of flash.
 
-**Artifact-level testing.** CI builds a minimal C consumer against each released archive for each target. Publishing binaries whose only validation was that the Rust tests passed on the host would be publishing something untested in the form people actually use.
+**Artifact-level testing.** The aim is a minimal C consumer built against each released archive for each target. **Partly met:** `gates/check_artifact_link.sh` links a C consumer per target and inspects the linked image, but through its own minimal shim rather than the released `libtmffi.a`, and it is run by hand rather than by `check_all.sh`; the released archives themselves are inspected by `check_rust_rules.sh` (below). Publishing binaries whose only validation was that the Rust tests passed on the host would be publishing something untested in the form people actually use.
 
 **And the archive itself is now read, not only linked.** Until 2026-08-27 the panic-freedom and no-allocator promises above were discharged on a crate *object* and on a *linked image*, and never on the `.a` in between — the file this repository actually hands people. `gates/check_rust_rules.sh` accepted archives from the start and rejected every one of them, because nothing had ever passed it one; `gates/release.sh` built each archive and copied it into the release without running the gate at all. Both are closed: the gate resolves cross-member references the way a linker does, `check_all.sh` inspects the staticlib for every declared target on every run, and the release refuses to ship an archive that does not pass.

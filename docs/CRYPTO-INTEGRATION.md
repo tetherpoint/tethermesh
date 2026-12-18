@@ -18,7 +18,7 @@ You supply only what the features you use call for. In C, a slot you leave null 
 | join a channel whose PSK is 32 bytes | AES-256-CTR as well | the same |
 | publish this node's public key | X25519 public key | `tm_x25519_public` |
 | PKI direct messages | X25519, SHA-256 and AES-256-CCM | `tm_pki_agree`, `tm_pki_encode`, `tm_pki_decrypt` |
-| 2.8 packet signatures | XEdDSA sign and verify, and SHA-512 | Rust only today (`packet_signature::sign`, `check`); the C API has slots for them but no signature functions yet |
+| 2.8 packet signatures | XEdDSA sign and verify (SHA-512 is used inside your XEdDSA; tethermesh never calls it directly) | Rust only today (`packet_signature::sign`, `check`); the C API has slots for them but no signature functions yet |
 
 **What you are not asked for:** random numbers (anything random arrives as bytes you pass in, such as packet ids and XEdDSA's signing randomness), key storage (keys are arguments), or streaming (every input is one buffer of at most 249 bytes).
 

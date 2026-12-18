@@ -123,10 +123,10 @@ pub extern "C" fn dh(sk: &[u8; 32], pk: &[u8; 32], out: &mut [u8; 32]) -> bool {
     libcrux_curve25519::ecdh(out, pk, sk).is_ok()
 }'
 
-# fiat-crypto is measured through THIS crate rather than a scratch one: it is
-# what actually ships, and the field arithmetic is only exercised via our
-# ladder. A scratch crate calling fiat directly would measure a different
-# thing from the artifact the promise is about.
+# fiat-crypto is not measured here. It is linked only into this crate's
+# reference X25519 (the `reference-crypto` feature, for tests), so nothing a
+# consumer ships contains it; the candidates above are what a consumer might
+# link instead.
 
 base_raw=0; base_uniq=0
 printf '%-26s %8s %10s %8s %8s\n' "staticlib" "total" "panic(raw)" "uniq" "delta"
