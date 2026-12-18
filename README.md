@@ -9,13 +9,15 @@ Meshtastic works, and its network already exists. What it does not offer is a wa
 
 tethermesh is an independent, clean-room implementation of the Meshtastic on-air protocol. It is `no_std` Rust with no allocator, and it links into C or C++ firmware as an ordinary static library. A stock, unmodified Meshtastic device sees a tethermesh node as a normal peer — reads its messages, direct-messages it, relays for it.
 
+**Meshtastic version: 2.8.3.** The wire format is read from the `.proto` files at tag `v2.8.3` (commit `62b09edf`) of `meshtastic/protobufs`, and behaviour is checked against stock firmware 2.8.3 (build `2.8.3.65961e2`, a prerelease) and 2.7.26, run unmodified as `meshtasticd` on a host. On-air interoperability with real radios was established against 2.7.26; 2.8.3 has not yet been tested on radios. `docs/DEPS.md` pins every version used.
+
 It also carries **extensions** that stock nodes relay without being able to read, so you can add authenticated messaging and managed groups to a mesh you do not control. Everything is **Apache-2.0**, including the specification, with an explicit patent grant.
 
 ## Quick start
 
 ```sh
 git clone --recurse-submodules <this repo> && cd tethermesh
-cargo test --workspace          # 147 tests, no hardware or network needed
+cargo test --workspace          # the whole suite; no hardware or network needed
 ./gates/check_all.sh            # every check this project holds itself to
 ```
 
@@ -27,7 +29,7 @@ cargo build --release -p tmffi --target thumbv7em-none-eabihf
 #   -> code/c-api/include/tethermesh.h
 ```
 
-Link the `.a`, include the header, and supply a radio driver. Four targets are built and size-checked on every run: `thumbv7em-none-eabihf`, `thumbv8m.main-none-eabi`, `thumbv8m.main-none-eabihf` and `riscv32imc-unknown-none-elf`.
+Link the `.a`, include the header, and supply a radio driver and the cryptography (see [Cryptography](#cryptography)): the library contains none of its own. Four targets are built and size-checked on every run: `thumbv7em-none-eabihf`, `thumbv8m.main-none-eabi`, `thumbv8m.main-none-eabihf` and `riscv32imc-unknown-none-elf`.
 
 ## Repository layout
 
@@ -36,8 +38,9 @@ tethermesh/
 │
 ├── code/                     everything that compiles
 │   ├── protocol/             the Meshtastic-compatible implementation
-│   │                           header · channel hash · AES-CTR · X25519
-│   │                           protobuf codec · flood forwarding · airtime
+│   │                           header · channel hash · protobuf codec
+│   │                           flood forwarding · delivery · airtime
+│   │                           crypto interface (reference crypto: tests only)
 │   ├── groups/               an extension: owner, member roster, revocation
 │   ├── roles/                optional: Meshtastic device roles and rebroadcast modes
 │   ├── c-api/                the static library you link
@@ -53,6 +56,7 @@ tethermesh/
 │   ├── DEPS.md                 what every result was measured against
 │   ├── TESTING.md              how to run everything, including on hardware
 │   ├── EXTENSIONS.md           the extension suite, and its patent pledge
+│   ├── CRYPTO-INTEGRATION.md   how to supply the cryptography, from C or Rust
 │   └── …                       crypto audit, formal verification, backends
 │
 ├── tests/
@@ -88,13 +92,11 @@ This is a **protocol layer, not a node.** You bring a radio driver below it and 
 
   A node using the history depth the reference was observed using needs roughly **4.3 KB of state**, plus about **1 KB of call depth** for this library (the AES key schedules are the deep ones, not X25519). "No allocation" means the memory does not vanish — it becomes yours to place deliberately.
 
-### One gap you must fill yourself today
+### Delivery confirmation is yours to drive
 
-**There is no acknowledgement or retransmission here, and the protocol has one.** `want_ack` is parsed and encoded, and `ROUTING` (portnum 5) carries the responses — so this is part of the protocol rather than a layer above it, and it is missing.
+LoRa has no link-layer acknowledgement or retry, so a lost frame is lost silently. Meshtastic adds acknowledgement and retransmission on top, and tethermesh implements its part: it builds the acknowledgement for a `want_ack` packet addressed to you, matches incoming acknowledgements to what you sent, and keeps a fixed-size queue of pending transmissions that says when each is due again (`tm_ack_encode`, `tm_wants_ack`, `tm_acknowledges` and the `tm_outbox_*` functions in C; `delivery` in Rust). The retry policy is yours to set; `RetryPolicy::MEASURED_CEILING` is what a stock node was measured doing (three attempts about 7 seconds apart), and a policy more aggressive than that takes more than its share of a shared channel.
 
-A caller wanting reliable delivery must currently implement: emitting a routing acknowledgement for a `want_ack` packet addressed to it, matching an incoming acknowledgement to a pending transmission, a retransmission policy, and the pending queue itself.
-
-Flood forwarding gives *redundancy*, not delivery confirmation. Treating one as the other is the mistake this section exists to prevent. See `docs/PLAN.md` § L5.
+What stays yours is the clock and the transmission: call the queue with the time, send what it says is due, and charge it to the duty cycle like any other frame. Flood forwarding alone gives redundancy, not confirmation.
 
 ## What the extensions are, and where the line falls
 
@@ -128,15 +130,24 @@ An extension belongs here only if **both** hold: an unmodified stock node relays
 
 ## Cryptography
 
-**This library ships no cryptography; the consumer supplies it.** tethermesh is the Meshtastic protocol. The operations the protocol needs — AES-128/256-CTR for channels, AES-256-CCM and X25519 for direct messages, SHA-256 for key derivation, XEdDSA (with SHA-512) for 2.8 packet signatures — are named by the `backend::Crypto` trait in Rust and the `tm_crypto_t` table in C, and implemented by the consumer from a library or hardware of its choosing. `docs/CRYPTO-REQUIREMENTS.md` states exactly what each must do, the vectors that settle it, and libraries that may serve.
+**This library ships no cryptography; the consumer supplies it**, from a library, from hardware, or both. tethermesh builds the nonces, expands the keys and decides what to do with every result; the cipher, hash and curve arithmetic is yours, behind one interface: the `backend::Crypto` trait in Rust and the `tm_crypto_t` table in C.
+
+You implement only what the features you use need:
+
+- **Routing and relaying:** nothing.
+- **Channel traffic:** AES-128-CTR, and AES-256-CTR for a channel whose key is 32 bytes.
+- **PKI direct messages:** X25519, SHA-256 and AES-256-CCM.
+- **2.8 packet signatures:** XEdDSA and SHA-512.
+
+How to plug it in from C or Rust, the mistakes that pass a quick test, and how to check your provider: **`docs/CRYPTO-INTEGRATION.md`**. The exact contract for each operation, and libraries that may serve: `docs/CRYPTO-REQUIREMENTS.md`.
+
+### The reference crypto in this repository
 
 **The hand-written crypto here is the reference, for tests only.** It exists so this repository can build frames and verify them bit for bit against the reference implementation and published vectors. It is compiled only with the `reference-crypto` feature, which this repository's own tests turn on, and under Kani; no consumer build contains it. What follows describes that reference.
 
 **The X25519 field arithmetic is formally verified, and is not ours.** It comes from [`fiat-crypto`](https://github.com/mit-plv/fiat-crypto) — generated from Coq proofs by MIT PLV, the same pipeline BoringSSL uses — called unmodified from a pinned submodule.
 
 **Be precise about the split.** What is proven is the field arithmetic. The Montgomery ladder and the inversion built on it are **ours and are not proven**; they are checked against RFC 7748's vectors and against two independent implementations across hundreds of random agreements per run. That split is deliberate: the ladder is short and public, while field arithmetic is where subtle bugs live — and the one bug this project actually shipped, an `fe_sub` biased by `p` instead of `2p`, was in the half that is now verified.
-
-**Hardware acceleration fits the same seam.** A consumer's `Crypto` implementation can put any subset of the primitives onto silicon and forward the rest to its library. The motive is side-channel resistance and key custody rather than speed. **But X25519 acceleration is rare** — of nine parts surveyed in `docs/HARDWARE-BACKENDS.md`, exactly one accelerates Curve25519; most "ECC accelerators" are NIST-curve only. Check your specific part.
 
 ## Clean-room
 
@@ -152,9 +163,15 @@ Everything in `docs/WIRE_REFERENCE.md` is tagged with which of four sources it c
 
 ## Status
 
-**L0–L6 complete.** The wire reference is settled on hardware, the codec and cryptography are implemented, forwarding is done, and a stock node accepts our traffic including PKI direct messages. **L7** (the extension suite) and **L8** (release engineering) remain. `docs/PLAN.md` carries the phase ledger and what closed each one.
+**L0–L6 complete:** the wire reference is settled on hardware, the codec, forwarding and delivery confirmation are done, and a stock node accepts our traffic including PKI direct messages.
 
-The interoperability gate is all four on real hardware, not in simulation — *simulation green is not interoperability green*, and treating it as such is the most likely way a project like this fools itself.
+**Since then:** the wire format and the reference moved to Meshtastic 2.8.3, with its packet signatures (XEdDSA); the cryptography became the consumer's to supply, with the hand-written code kept for tests; channels with 32-byte keys (AES-256) are supported; and Meshtastic device roles and rebroadcast modes are available as an optional crate.
+
+**L7, the extension suite, is in progress.** The groups extension is specified and implemented, and a stock node relays it without reading it. Two nodes running this stack exchanging it on the air is still to be shown.
+
+**L8, release engineering, is in progress.** The C header, ABI stability, size budgets and reproducible builds are generated and gated.
+
+`docs/PLAN.md` carries the phase ledger and what closed each one. The interoperability gate is real hardware, not simulation: *simulation green is not interoperability green*, and treating it as such is the most likely way a project like this fools itself.
 
 ## Licence
 
